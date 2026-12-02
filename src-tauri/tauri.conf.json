@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TideCue Studio",
+  "version": "1.0.0",
+  "identifier": "io.github.wangzhaomin123.tidecue-studio",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{"label": "main", "title": "潮汐直播台 · TideCue Studio", "width": 1320, "height": 860, "minWidth": 760, "minHeight": 580, "center": true}],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; frame-src http://127.0.0.1:*; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {"active": false, "icon": ["icons/icon.ico"]}
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="glow" cx="48%" cy="39%" r="71%">
+      <stop stop-color="#20534F"/><stop offset=".49" stop-color="#102C32"/><stop offset="1" stop-color="#091619"/>
+    </radialGradient>
+    <pattern id="dots" width="29" height="29" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#A9E4CB" opacity=".18"/></pattern>
+  </defs>
+  <path d="M0 0h960v540H0z" fill="url(#glow)"/>
+  <path d="M0 0h960v540H0z" fill="url(#dots)"/>
+  <g fill="none" stroke="#9ADCC4" opacity=".19">
+    <ellipse cx="480" cy="276" rx="263" ry="164" transform="rotate(-13 480 276)"/>
+    <ellipse cx="480" cy="276" rx="345" ry="201" transform="rotate(-13 480 276)"/>
+    <ellipse cx="480" cy="276" rx="428" ry="235" transform="rotate(-13 480 276)"/>
+    <path d="M0 371c181 15 197 97 373 98 211 0 329-77 587-62M0 408c185 16 210 97 389 98 212 0 318-66 571-57M55 156c94-50 172-62 254-67m387 224c83-26 161-75 215-122"/>
+  </g>
+  <g fill="#C2F69D"><circle cx="192" cy="318" r="3" opacity=".7"/><circle cx="799" cy="214" r="3" opacity=".8"/><circle cx="749" cy="375" r="2" opacity=".8"/><circle cx="438" cy="103" r="2" opacity=".6"/><circle cx="319" cy="386" r="2" opacity=".46"/></g>
+</svg>
