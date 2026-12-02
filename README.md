@@ -1,4 +1,7 @@
-# 潮汐直播台 / TideCue Studio
+<div align="center">
+  <img src="docs/tidecue-icon.png" width="120" height="120" alt="潮汐直播台 · 月汐" />
+  <h1>潮汐直播台 / TideCue Studio</h1>
+</div>
 
 面向 Windows 11 x64 的本地 AI 虚拟主播工作台。桌面程序负责会话、舞台和诊断；由真人在 OBS 与直播伴侣确认并发布。**启动本地主播不等于已经在平台开播。**
 
@@ -39,6 +42,8 @@ pwsh -NoProfile -File scripts/build-release.ps1
 ```
 
 产物在 `release/`。源码和许可证应与二进制一起发布。可运行 `node scripts/smoke_desktop.mjs <解压后的 TideCueStudio.exe>` 复核 WebView2 与脱离系统 Python PATH 的启动；本机真实音频测试用 PowerShell 设置 `$env:TIDECUE_TEST_PHYSICAL_AUDIO='1'`，会播放短测试音。真实模型、平台消息和直播伴侣由维护者按 [验收记录](docs/release-gates.md) 核对。
+
+应用图标以 [SVG](public/assets/tidecue-icon.svg) 为源。安装项目依赖后，用 Python 运行 `scripts/make_icon.py` 可重新生成 Windows ICO 和 512 × 512 透明 PNG。
 
 ## 源码来源与许可
 

@@ -93,6 +93,9 @@ def build(executable, python):
     shutil.copytree(python, resources / 'python', ignore=ignore_python_runtime)
     for document in ('LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(ROOT / document, path / document)
+    logo = path / 'docs' / 'tidecue-icon.png'
+    logo.parent.mkdir()
+    shutil.copyfile(ROOT / 'docs' / 'tidecue-icon.png', logo)
     inventory(path)
     portable_zip = artifacts / f'{name}.zip'
     source_zip = artifacts / f'TideCueStudio-v{version}-source.zip'
