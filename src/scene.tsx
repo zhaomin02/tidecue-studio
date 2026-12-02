@@ -108,7 +108,6 @@ export function Scene({orientation, settings, caption, mouth, output, onChange}:
     <div ref={view} className={`scene ${orientation} ${onChange ? 'is-editing' : ''}`} style={background ? {backgroundImage: `url(${background})`} : undefined}>
       {safeOutput ? <iframe title="真实本地舞台输出" src={`${output}stage-${orientation}.html`} sandbox="allow-scripts allow-same-origin"/> : <>
         <span className="scene-tag"><span className="glint"/> {panel.header.title || '本地预监'}</span>
-        <div className="scene-orbit" aria-hidden="true"/>
         <div className="actor" style={{left: `${50 + (panel.model.x - initial.model.x) / width * 100}%`, top:`${53 + (panel.model.y - initial.model.y) / height * 100}%`, transform: `translate(-50%,-50%) scale(${panel.model.scale / initial.model.scale})`}}
           onPointerDown={event => startDrag(event, 'model')} onPointerMove={move} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
           <img src="/assets/ray.svg" alt="原创试播角色，潮汐鳐" draggable="false"/>

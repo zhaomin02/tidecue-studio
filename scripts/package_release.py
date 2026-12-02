@@ -78,43 +78,69 @@ def inventory(destination):
     (notices / 'dependency-inventory.tsv').write_text('ecosystem\tpackage\tlicense\n' + '\n'.join(packages) + '\n', encoding='utf-8')
 
 
-def build(executable, python):
-    version = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
-    name = f'TideCueStudio-v{version}-win-x64'
-    artifacts = ROOT / 'release'
-    work = ROOT / '.build'
-    artifacts.mkdir(exist_ok=True)
-    path = Path(tempfile.mkdtemp(prefix='portable-', dir=work)) / name
-    path.mkdir()
-    shutil.copyfile(executable, path / 'TideCueStudio.exe')
+def stage_payload(path, python):
     resources = path / 'resources'
     for directory in ('core', 'engine', 'public'):
         shutil.copytree(ROOT / directory, resources / directory, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.log', 'out', 'cookie', 'log'))
     shutil.copytree(python, resources / 'python', ignore=ignore_python_runtime)
     for document in ('LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(ROOT / document, path / document)
-    logo = path / 'docs' / 'tidecue-icon.png'
-    logo.parent.mkdir()
-    shutil.copyfile(ROOT / 'docs' / 'tidecue-icon.png', logo)
+    (path / 'docs').mkdir()
+    for document in ('tidecue-icon.png', 'release-gates.md'):
+        shutil.copyfile(ROOT / 'docs' / document, path / 'docs' / document)
+    shutil.copytree(ROOT / 'docs' / 'installer-licenses', path / 'docs' / 'installer-licenses')
     inventory(path)
-    portable_zip = artifacts / f'{name}.zip'
-    source_zip = artifacts / f'TideCueStudio-v{version}-source.zip'
-    release_notes = artifacts / f'TideCueStudio-v{version}-release-notes.md'
-    zip_tree(portable_zip, ((item, f'{name}/{item.relative_to(path).as_posix()}') for item in sorted(path.rglob('*')) if item.is_file()))
-    zip_tree(source_zip, ((item, f'tidecue-studio/{item.relative_to(ROOT).as_posix()}') for item in source_entries()))
-    shutil.copyfile(ROOT / 'docs' / 'release-notes.md', release_notes)
-    with (artifacts / 'SHA256SUMS.txt').open('w', encoding='ascii', newline='\n') as manifest:
-        for artifact in (portable_zip, source_zip, release_notes):
-            with artifact.open('rb') as stream:
-                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            manifest.write(f'{digest}  {artifact.name}\n')
-    print(f'Portable tree: {path}')
-    print(f'Archives: {artifacts}')
+
+
+def build_installer(payload, executable, target, product, version):
+    config = payload.parent / 'nsis.json'
+    resources = {item.as_posix(): item.name for item in sorted(payload.iterdir())}
+    config.write_text(json.dumps({'bundle': {'active': True, 'resources': resources}}), encoding='utf-8')
+    installer = executable.parent / 'bundle' / 'nsis' / f'{product}_{version}_x64-setup.exe'
+    installer.unlink(missing_ok=True)
+    subprocess.run(['node', str(ROOT / 'node_modules/@tauri-apps/cli/tauri.js'), 'bundle', '--bundles', 'nsis',
+                    '--ci', '--no-binary-patching', '--target', target, '--config', str(config)], cwd=ROOT, check=True)
+    return installer
+
+
+def build(executable, python, target):
+    config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+    version = config['version']
+    name = f'TideCueStudio-v{version}-win-x64'
+    artifacts = ROOT / 'release'
+    with tempfile.TemporaryDirectory(prefix='release-', dir=ROOT / '.build') as directory:
+        staging = Path(directory)
+        payload = staging / 'payload'
+        payload.mkdir()
+        stage_payload(payload, python)
+        installer = build_installer(payload, executable, target, config['productName'], version)
+
+        portable_zip = staging / f'{name}.zip'
+        setup_exe = staging / f'{name}-setup.exe'
+        source_zip = staging / f'TideCueStudio-v{version}-source.zip'
+        release_notes = staging / f'TideCueStudio-v{version}-release-notes.md'
+        entries = [(executable, f'{name}/TideCueStudio.exe')]
+        entries.extend((item, f'{name}/{item.relative_to(payload).as_posix()}') for item in sorted(payload.rglob('*')) if item.is_file())
+        zip_tree(portable_zip, entries)
+        shutil.copyfile(installer, setup_exe)
+        zip_tree(source_zip, ((item, f'tidecue-studio/{item.relative_to(ROOT).as_posix()}') for item in source_entries()))
+        shutil.copyfile(ROOT / 'docs' / 'release-notes.md', release_notes)
+        outputs = (portable_zip, setup_exe, source_zip, release_notes)
+        checksums = staging / 'SHA256SUMS.txt'
+        with checksums.open('w', encoding='ascii', newline='\n') as manifest:
+            for artifact in outputs:
+                with artifact.open('rb') as stream:
+                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+                manifest.write(f'{digest}  {artifact.name}\n')
+        artifacts.mkdir(exist_ok=True)
+        for artifact in (*outputs, checksums):
+            print(artifact.replace(artifacts / artifact.name))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--python', type=Path, required=True)
+    parser.add_argument('--target', choices=['x86_64-pc-windows-msvc'], required=True)
     options = parser.parse_args()
-    build(options.exe.resolve(), options.python.resolve())
+    build(options.exe.resolve(), options.python.resolve(), options.target)

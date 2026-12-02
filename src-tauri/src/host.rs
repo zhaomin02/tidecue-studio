@@ -8,8 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_MESSAGE: u64 = 16 * 1024 * 1024;
-const OFFLINE: &str = "本地核心未响应，已停止自有组件；请重试或检查便携包是否完整。";
-const NO_CORE: &str = "未找到 Python 核心。请完整解压便携包，不要只移动 exe。";
+const OFFLINE: &str = "本地核心未响应，已停止自有组件；请重试或检查程序文件是否完整。";
+const NO_CORE: &str = "未找到随包 Python 核心。请重新安装或完整解压，不要单独移动 exe。";
 
 pub const COMMANDS: &[&str] = &[
     "snapshot", "check", "start", "stop", "confirm_platform", "pause", "speak", "simulate",
@@ -99,7 +99,7 @@ impl Core {
         });
         let mut core = Self { child, job, input, output, request_id: 0 };
         if core.request("hello", json!({"protocol": 1}), Duration::from_secs(10))??["protocol"] != 1 {
-            return Err("桌面应用与随包核心版本不匹配，请重新解压。".into());
+            return Err("桌面应用与随包核心版本不匹配，请重新安装或完整解压。".into());
         }
         Ok(core)
     }

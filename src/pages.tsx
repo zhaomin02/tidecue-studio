@@ -176,9 +176,9 @@ export function System({snapshot, run, ask, runNative, feedback}: {snapshot: Sna
   const [analytics, setAnalytics] = useState<{available: boolean; counters: Record<string, number>; scores?: [string, number][]; gifts?: [string, number][]; words?: [string, number][]} | null>(null);
   const [ranking, setRanking] = useState('integral');
   const open = (link: string) => void projectLink(link).catch(error => feedback(message(error), true));
-  return <><Heading index="06" title="系统与版本" subtitle="管理便携版、备份与诊断。升级不改写已安装的程序。"/>
+  return <><Heading index="06" title="系统与版本" subtitle="管理版本、备份与诊断。安装版与免安装版均由你手动更新。"/>
     <div className="split-cards">
-      <section className="panel pad"><h2>版本</h2><dl className="kv-list"><div><dt>桌面端</dt><dd>v{snapshot.appVersion}</dd></div><div><dt>核心</dt><dd>{snapshot.coreVersion}</dd></div></dl><p>{snapshot.update.state === 'current' ? '已是当前稳定版' : snapshot.update.state === 'available' ? `有新版 ${snapshot.update.version}，请从 GitHub 下载后解压到新目录。` : snapshot.update.detail || '只在点击检查时访问 GitHub。'}</p>
+      <section className="panel pad"><h2>版本</h2><dl className="kv-list"><div><dt>桌面端</dt><dd>v{snapshot.appVersion}</dd></div><div><dt>核心</dt><dd>{snapshot.coreVersion}</dd></div></dl><p>{snapshot.update.state === 'current' ? '已是当前稳定版' : snapshot.update.state === 'available' ? `有新版 ${snapshot.update.version}。退出托盘后，可运行新版安装程序，或将免安装包解压到新目录。` : snapshot.update.detail || '只在点击检查时访问 GitHub。'}</p>
         <div className="button-row"><button className="button" onClick={() => void run('updates')}><Icon name="refresh"/>检查更新</button><button className="button" onClick={() => open('releases')}>打开 Releases</button></div></section>
       <section className="panel pad"><h2>运行环境</h2><dl className="kv-list"><div><dt>Python 来源</dt><dd>{snapshot.environment.python}</dd></div><div><dt>FFmpeg</dt><dd>{snapshot.environment.ffmpeg ? '已找到' : '未检测到'}</dd></div></dl><p>日常功能使用随包环境；需要扩展时只选你自己维护的 Python 3.11 x64 环境。</p>
         <div className="button-row"><button className="button" onClick={() => ask('信任此本地环境？', '选定的 Python 会实际执行代码。只选择你自行维护、已安装相应依赖的解释器。', () => void runNative('advanced_python'), '选择解释器')}>选扩展环境</button><button className="button subtle" onClick={() => void runNative('reset_python')}>恢复随包环境</button>{!snapshot.environment.ffmpeg && <button className="button subtle" onClick={() => open('ffmpeg')}>FFmpeg 下载</button>}</div></section>

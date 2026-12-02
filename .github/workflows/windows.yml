@@ -32,10 +32,11 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
-      - name: Assemble portable ZIP and corresponding source
+      - name: Build portable ZIP, Windows installer and corresponding source
         shell: pwsh
         run: ./scripts/build-release.ps1 -UsePreparedRuntime
       - uses: actions/upload-artifact@v4
         with:
           name: TideCueStudio-win-x64-candidate
           path: release/*
+          if-no-files-found: error

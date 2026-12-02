@@ -1,3 +1,27 @@
-*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}body{font-family:"Microsoft YaHei UI",sans-serif;background:#0a272b;color:#edfdf2}.scene{position:absolute;inset:0;background:#102e34 url('/assets/tidefield.svg') center/cover no-repeat;container-type:size}.scene header{position:absolute;left:5%;top:6%;display:flex;gap:1.3cqw;align-items:center;padding:.8cqw 1.6cqw;border:1px solid #b5f4cd55;border-radius:2cqw;background:#0b2425cc;font-size:2.1cqw;z-index:2}.mark{color:#def6a3;font-weight:bold}.scene small{font-size:.7em;color:#c3efdc}.scene #character{width:44%;position:absolute;left:50%;top:54%;transform:translate(-50%,-50%);filter:drop-shadow(0 20px 24px #07141677)}[data-layout=portrait] #character{width:77%;top:52%}#character img{display:block;width:100%;height:auto}#mouth{position:absolute;left:47.1%;top:62%;width:5%;height:4%;border-radius:50%;background:#173b42;transform:scaleY(.33);transition:transform 90ms linear}#caption{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);max-width:94%;width:max-content;text-align:center;padding:.55em .85em;border-radius:.7em;background:#09262de0;font-size:3cqw;text-shadow:0 1px 5px #051515;overflow-wrap:anywhere;z-index:2}
-#live2d{width:100%;height:auto;display:block;aspect-ratio:900/1040}#character[data-cubism] img,#character[data-cubism] #mouth{display:none}
-#thinking{position:absolute;right:5%;top:6%;background:#0b2425d9;border:1px solid #b5f4cd55;border-radius:2cqw;padding:.6cqw 1.2cqw;font-size:1.55cqw}#effect{pointer-events:none;position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,#c6ff822c,transparent 55%);opacity:0}#effect.play{animation:flash .85s ease-out}@keyframes flash{0%{opacity:0;transform:scale(.64)}22%{opacity:1}100%{opacity:0;transform:scale(1.4)}}@media(prefers-reduced-motion:reduce){#effect.play{animation:none}}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { font-family: "Microsoft YaHei UI", sans-serif; background: #130b22; color: #fae9ff; }
+.scene { position: absolute; inset: 0; background: #211530 url('/assets/tidefield.svg') center/cover no-repeat; container-type: size; }
+.scene header, #thinking { position: absolute; top: 6%; z-index: 2; border: 1px solid #bc97dd66; border-radius: 1.1cqw; background: #211530df; }
+.scene header { left: 5%; display: flex; align-items: center; gap: 1.05cqw; padding: .8cqw 1.45cqw; font-size: 2.1cqw; }
+.mark { flex: none; width: .65cqw; height: .65cqw; border-radius: 50%; background: #e1bbf7; }
+.scene small { color: #e1bbf7; font-size: .7em; }
+.scene small:empty { display: none; }
+.scene #character { position: absolute; top: 54%; left: 50%; width: 44%; transform: translate(-50%, -50%); filter: drop-shadow(0 20px 24px #140c2066); }
+[data-layout=portrait] #character { top: 52%; width: 77%; }
+#character img { display: block; width: 100%; height: auto; }
+#mouth { position: absolute; top: 62%; left: 47.1%; width: 5%; height: 4%; border-radius: 50%; background: #322346; transform: scaleY(.33); transition: transform 90ms linear; }
+#caption { position: absolute; bottom: 7%; left: 50%; z-index: 2; width: max-content; max-width: 94%; padding: .55em .85em; border-radius: .7em; background: #211530e0; transform: translateX(-50%); text-align: center; overflow-wrap: anywhere; text-shadow: 0 1px 5px #130b22; font-size: 3cqw; }
+#live2d { display: block; width: 100%; height: auto; aspect-ratio: 900/1040; }
+#character[data-cubism] img, #character[data-cubism] #mouth { display: none; }
+#thinking { right: 5%; padding: .6cqw 1.2cqw; font-size: 1.55cqw; }
+#effect { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, #d7b3f336, transparent 55%); opacity: 0; pointer-events: none; }
+#effect.play { animation: flash .85s ease-out; }
+@keyframes flash {
+  0% { opacity: 0; transform: scale(.64); }
+  22% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #effect.play { animation: none; }
+}
