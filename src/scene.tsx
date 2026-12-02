@@ -1,121 +1,51 @@
-import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
-import { bridge, DEFAULT_STAGE, type Orientation, type StagePanel } from './bridge';
+import { useId } from 'react';
+import type { Frame } from './types';
+import './scene.css';
 
-export type Rehearsal = { active: boolean; caption: string; mouth: number; completed: boolean };
-const QUIET: Rehearsal = {active: false, caption: '', mouth: 0, completed: false};
-
-export function useRehearsal() {
-  const [state, setState] = useState<Rehearsal>(QUIET);
-  const current = useRef<{ cancel: () => void } | null>(null);
-
-  useEffect(() => () => current.current?.cancel(), []);
-
-  async function start() {
-    current.current?.cancel();
-    const context = new AudioContext();
-    await context.resume();
-    const oscillator = context.createOscillator();
-    const envelope = context.createGain();
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 256;
-    oscillator.type = 'sine';
-    oscillator.connect(envelope).connect(analyser).connect(context.destination);
-    const phrase = ['你好，欢迎来到潮汐直播台。', '这是一段本地测试音。', '字幕与口型已在预览中联动。'];
-    const begins = context.currentTime + .06;
-    const sample = new Float32Array(256);
-    envelope.gain.value = 0;
-    [330, 415, 494, 392, 330, 440, 523, 440, 349, 392, 330, 262].forEach((note, index) => {
-      const moment = begins + index * .34;
-      oscillator.frequency.setValueAtTime(note, moment);
-      envelope.gain.setValueAtTime(0, moment);
-      envelope.gain.linearRampToValueAtTime(.09, moment + .045);
-      envelope.gain.linearRampToValueAtTime(.012, moment + .25);
-      envelope.gain.linearRampToValueAtTime(0, moment + .29);
-    });
-    let frame = 0;
-    let cancelled = false;
-    const stop = () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      if (context.state !== 'closed') void context.close();
-    };
-    const tick = () => {
-      if (cancelled) return;
-      const time = context.currentTime - begins;
-      if (time >= 4.1) {
-        stop();
-        setState({active: false, caption: '试播完成 · 你听到了测试音吗？', mouth: 0, completed: true});
-        return;
-      }
-      analyser.getFloatTimeDomainData(sample);
-      const signal = Math.sqrt(sample.reduce((total, value) => total + value * value, 0) / sample.length);
-      setState({active: true, caption: phrase[Math.min(2, Math.max(0, Math.floor(time / 1.38)))], mouth: Math.min(1, signal * 16), completed: false});
-      frame = requestAnimationFrame(tick);
-    };
-    current.current = {cancel: stop};
-    oscillator.start(begins);
-    oscillator.stop(begins + 4.1);
-    tick();
-  }
-
-  return {state, start, stop: () => { current.current?.cancel(); setState(QUIET); }};
-}
-
-export function Dimensions({orientation, set}: {orientation: Orientation; set: (orientation: Orientation) => void}) {
-  return <div className="segmented" aria-label="画面方向">
-    <button type="button" aria-pressed={orientation === 'landscape'} onClick={() => set('landscape')}>横屏</button>
-    <button type="button" aria-pressed={orientation === 'portrait'} onClick={() => set('portrait')}>竖屏</button>
-  </div>;
-}
-
-export function Scene({orientation, settings, caption, mouth, output, onChange}: {
-  orientation: Orientation; settings?: StagePanel; caption?: string; mouth?: number; output?: string; onChange?: (panel: StagePanel) => void;
-}) {
-  const view = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; horizontal: number; vertical: number; x: number; y: number; target: 'model' | 'caption' } | null>(null);
-  const initial = DEFAULT_STAGE[orientation];
-  const panel = settings ?? initial;
-  const [background, setBackground] = useState('');
-  useEffect(() => {
-    let current = true;
-    setBackground('');
-    if (panel.background.includes('stage-backgrounds/')) {
-      void bridge<string>('background_read', {asset: panel.background}).then(value => current && setBackground(value), () => undefined);
-    }
-    return () => { current = false; };
-  }, [panel.background]);
-  const [width, height] = orientation === 'landscape' ? [1920, 1080] : [1080, 1920];
-  const startDrag = (event: PointerEvent, target: 'model' | 'caption') => {
-    if (!onChange || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = {id: event.pointerId, horizontal: event.clientX, vertical: event.clientY, x: panel[target].x,
-      y: target === 'model' ? panel.model.y : panel.caption.bottom, target};
-  };
-  const move = (event: PointerEvent) => {
-    const current = drag.current;
-    const dimension = view.current?.getBoundingClientRect();
-    if (!current || !dimension || current.id !== event.pointerId || !onChange) return;
-    const changeX = Math.round((event.clientX - current.horizontal) * width / dimension.width);
-    const changeY = Math.round((event.clientY - current.vertical) * height / dimension.height);
-    const x = Math.min(4000, Math.max(-2000, current.x + changeX));
-    if (current.target === 'model') onChange({...panel, model: {...panel.model, x, y: Math.min(4000, Math.max(-2000, current.y + changeY))}});
-    else onChange({...panel, caption: {...panel.caption, x, bottom: Math.min(2400, Math.max(-1000, current.y - changeY))}});
-  };
-  const stopDrag = () => { drag.current = null; };
-  const safeOutput = output && /^http:\/\/127\.0\.0\.1:\d+\/Live2D\/$/.test(output);
-  return <div className={`scene-well ${orientation}`}>
-    <div ref={view} className={`scene ${orientation} ${onChange ? 'is-editing' : ''}`} style={background ? {backgroundImage: `url(${background})`} : undefined}>
-      {safeOutput ? <iframe title="真实本地舞台输出" src={`${output}stage-${orientation}.html`} sandbox="allow-scripts allow-same-origin"/> : <>
-        <span className="scene-tag"><span className="glint"/> {panel.header.title || '本地预监'}</span>
-        <div className="actor" style={{left: `${50 + (panel.model.x - initial.model.x) / width * 100}%`, top:`${53 + (panel.model.y - initial.model.y) / height * 100}%`, transform: `translate(-50%,-50%) scale(${panel.model.scale / initial.model.scale})`}}
-          onPointerDown={event => startDrag(event, 'model')} onPointerMove={move} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
-          <img src="/assets/ray.svg" alt="原创试播角色，潮汐鳐" draggable="false"/>
-          <i className="actor-mouth" style={{transform:`scaleY(${.34 + (mouth ?? 0) * 2.8})`}}/>
-        </div>
-        {caption && <div className="scene-caption" style={{bottom: `${panel.caption.bottom / height * 100}%`, left: `${panel.caption.x / width * 100}%`, width: `${panel.caption.width / width * 100}%`, color: panel.caption.color, backgroundColor: `${panel.caption.background}${Math.round(panel.caption.opacity * 255).toString(16).padStart(2,'0')}`, fontSize: `clamp(12px, ${panel.caption.font_size / width * 100}cqw, 50px)`}}
-          onPointerDown={event => startDrag(event, 'caption')} onPointerMove={move} onPointerUp={stopDrag} onPointerCancel={stopDrag}>{caption}</div>}
-      </>}
-    </div>
+export function Scene({ frame, program = false }: { frame: Frame; program?: boolean }) {
+  const { scene, subtitle, mouth } = frame;
+  const gradient = useId();
+  const stars = [[53, 54], [108, 104], [294, 67], [368, 109], [341, 178], [56, 193], [300, 204], [83, 157], [203, 48], [365, 62]];
+  return <div className={`scene ${scene.orientation} ${scene.atmosphere}${program ? ' program' : ''}`}>
+    <div className="scene-grid" aria-hidden="true"/>
+    <div className="scene-brand"><i/> TIDECUE <span>／</span> STUDIO</div>
+    <div className="scene-index">NOCTURNE <b>01</b></div>
+    <svg className="manta" viewBox="0 0 420 316" role="img" aria-label="原创角色：月汐鳐">
+      <defs>
+        <linearGradient id={`${gradient}-body`} x1="0" y1="0" x2="0.9" y2="1" gradientUnits="objectBoundingBox">
+          <stop stopColor="#e9d5ff"/><stop offset=".49" stopColor="#a982f6"/><stop offset="1" stopColor="#6545bd"/>
+        </linearGradient>
+        <linearGradient id={`${gradient}-fins`} x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+          <stop stopColor="#ba9df6"/><stop offset="1" stopColor="#7353c9" stopOpacity=".63"/>
+        </linearGradient>
+        <radialGradient id={`${gradient}-halo`}>
+          <stop stopColor="#a46cfd" stopOpacity=".28"/><stop offset="1" stopColor="#9a63ff" stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="210" cy="146" r="133" fill={`url(#${gradient}-halo)`}/>
+      <circle cx="210" cy="145" r="103" fill="none" stroke="#b488fd" strokeOpacity=".25"/>
+      <circle cx="210" cy="145" r="120" fill="none" stroke="#d1b5ff" strokeOpacity=".18" strokeDasharray="2 6"/>
+      <path d="M124 107c22-42 70-62 111-47-56 2-82 48-66 89-18-10-36-22-45-42Z" fill="#cdb2ff" opacity=".15"/>
+      <ellipse cx="210" cy="174" rx="169" ry="39" fill="none" stroke="#d9bfff" opacity=".26" transform="rotate(-13 210 174)"/>
+      {stars.map(([left, top], index) => <circle key={`${left}-${top}`} cx={left} cy={top} r={index % 3 === 0 ? 2 : 1.1} fill="#efddff" opacity={.3 + (index % 4) / 8}/>) }
+      <path d="M304 78v18m-9-9h18M95 137v12m-6-6h12" stroke="#dfc7ff" strokeLinecap="round" opacity=".8"/>
+      <g className="manta-body">
+        <path d="M217 194c7 29 41 27 60 39 22 13 15 32-12 43" fill="none" stroke="#7f5cd1" strokeWidth="6" strokeLinecap="round"/>
+        <path d="M204 176c-24-33-54-45-92-44-16 0-43 14-62 1 13 30 37 55 71 62 16 3 39 1 54-8m39-11c24-33 54-45 92-44 16 0 43 14 62 1-13 30-37 55-71 62-16 3-39 1-54-8" fill={`url(#${gradient}-fins)`} stroke="#b38cf1" strokeOpacity=".53" strokeWidth="1.25"/>
+        <path d="M112 169c23 7 44 6 66 1m130-1c-23 7-44 6-66 1" stroke="#e6cbff" strokeOpacity=".5" fill="none" strokeWidth="1.3"/>
+        <path d="M157 161c0-26 25-47 53-47 29 0 54 21 54 47 0 28-25 48-54 48s-53-20-53-48Z" fill={`url(#${gradient}-body)`} stroke="#d7b9ff" strokeWidth="1.5"/>
+        <path d="M188 132c-9 2-18 9-22 18m47-27c10 0 20 3 28 10" fill="none" stroke="#faeaff" strokeWidth="2" opacity=".54" strokeLinecap="round"/>
+        <ellipse cx="183" cy="162" rx="5" ry="7.2" fill="#21153d"/><ellipse cx="237" cy="162" rx="5" ry="7.2" fill="#21153d"/>
+        <circle cx="184" cy="159" r="1.55" fill="#f8ecff"/><circle cx="238" cy="159" r="1.55" fill="#f8ecff"/>
+        <ellipse cx="172" cy="178" rx="7" ry="3.4" fill="#f2b8e6" opacity=".73"/>
+        <ellipse cx="248" cy="178" rx="7" ry="3.4" fill="#f2b8e6" opacity=".73"/>
+        <ellipse cx="210" cy="177" rx={4.9 + 2.6 * mouth} ry={1.2 + 7 * mouth} fill="#33204f"/>
+        <path d="M210 135v11m-5.5-5.5h11" stroke="#f2deff" strokeWidth="1.5" strokeLinecap="round"/>
+      </g>
+      <path d="M57 240c53-19 104-9 154 7 37 12 83 15 143-4m-287 28c50-14 92-10 140 2 55 14 99 15 143-1" fill="none" stroke="#a687ea" opacity=".23"/>
+    </svg>
+    <div className="scene-title"><span>MOON TIDE RADIO</span><strong>{scene.title}</strong></div>
+    {scene.subtitles && subtitle && <div className="scene-caption">{subtitle}</div>}
+    <div className="scene-footer">27° N <span>✦</span> 月 汐 夜 航</div>
   </div>;
 }

@@ -1,4 +1,0 @@
-pillow==12.3.0
-websocket-client==1.8.0
-pyserial==3.5
-protobuf==7.36.2
