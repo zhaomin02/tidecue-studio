@@ -1,0 +1,25 @@
+name: Windows preview
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore: ['**/*.md']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+          cache: npm
+      - shell: pwsh
+        run: rustup target add x86_64-pc-windows-msvc
+      - shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tidecue-next-windows-preview
+          path: release/
+          if-no-files-found: error

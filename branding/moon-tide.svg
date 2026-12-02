@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">潮汐直播台 · 月汐</title>
+  <defs>
+    <linearGradient id="water" x1="10" y1="7" x2="121" y2="121" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#513368" />
+      <stop offset=".36" stop-color="#382350" />
+      <stop offset=".74" stop-color="#211530" />
+      <stop offset="1" stop-color="#130B22" />
+    </linearGradient>
+    <linearGradient id="rim" x1="26" y1="7" x2="103" y2="123" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C1A3D8" stop-opacity=".78" />
+      <stop offset=".47" stop-color="#775E92" stop-opacity=".88" />
+      <stop offset="1" stop-color="#48375D" stop-opacity=".83" />
+    </linearGradient>
+    <radialGradient id="wash" cx="28" cy="22" r="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A671DF" stop-opacity=".22" />
+      <stop offset=".57" stop-color="#8754BF" stop-opacity=".08" />
+      <stop offset="1" stop-color="#7349AE" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="signal" x1="27" y1="24" x2="102" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FAE9FF" />
+      <stop offset=".30" stop-color="#E1BBF7" />
+      <stop offset=".63" stop-color="#B68AF1" />
+      <stop offset="1" stop-color="#8765DE" />
+    </linearGradient>
+    <linearGradient id="echo" x1="25" y1="48" x2="100" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E6BEFA" />
+      <stop offset=".44" stop-color="#BC8AF0" />
+      <stop offset="1" stop-color="#835FD7" />
+    </linearGradient>
+  </defs>
+  <path d="M41 4.5h46c25 0 36.5 11.5 36.5 36.5v46c0 25-11.5 36.5-36.5 36.5H41C16 123.5 4.5 112 4.5 87V41C4.5 16 16 4.5 41 4.5Z" fill="url(#water)" stroke="url(#rim)" stroke-width="1.2" />
+  <path d="M41 4.5h46c25 0 36.5 11.5 36.5 36.5v46c0 25-11.5 36.5-36.5 36.5H41C16 123.5 4.5 112 4.5 87V41C4.5 16 16 4.5 41 4.5Z" fill="url(#wash)" />
+  <path d="M83.6 27.8c1.7.9.9 3.4-1 3.7C65.7 34 54.5 45.8 55.6 59.4c1.2 15 15.9 23.4 30.8 19.8 5.9-1.4 10.8-4.9 14.2-9.8 1.3-1.9 4.2-.7 3.9 1.7C101.4 90.4 84.9 104 64.4 104 41.4 104 23 86.3 23 64S41.4 24 64.4 24c6.6 0 13.3 1.3 19.2 3.8Z" fill="url(#signal)" />
+  <circle cx="85" cy="53" r="9" fill="url(#echo)" />
+</svg>

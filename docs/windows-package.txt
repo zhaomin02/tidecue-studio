@@ -1,0 +1,15 @@
+潮汐直播台 · TideCue Studio Next | Windows x64 本地预览
+
+免安装版：完整解压到任意本机目录，再双击 TideCueStudio.exe。
+安装版：从同一版本的 setup.exe 安装，默认只为当前 Windows 用户安装。
+
+需要 Microsoft Edge WebView2 Runtime。缺少时，请从微软官方页面取得
+Evergreen Standalone Installer x64，安装后重开。无需安装 Python 或 Node。
+https://developer.microsoft.com/microsoft-edge/webview2/#download-section
+
+打开后点「体验试播」。离线样例不要求 VPN、API Key、OBS 或直播伴侣。
+当前不含真实弹幕。安装包与免安装包均为未签名的预览构建。
+使用前对照 SHA256SUMS.txt 检查下载内容；不要使用来源不明的安装包。
+
+数据与凭据位于 %LOCALAPPDATA%\TideCueStudioNext，与旧项目无关。
+升级前在「系统」备份。停止潮汐不等于在直播伴侣下播。
