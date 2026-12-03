@@ -28,7 +28,7 @@ function Output() {
     void refresh();
     return () => { stopped = true; request?.abort(); window.clearTimeout(timer); };
   }, []);
-  return frame ? <Scene frame={frame} program/> : <div className="standby">TIDECUE STUDIO <small>等待本机舞台</small></div>;
+  return frame ? <Scene frame={frame} program avatarSource="program"/> : <div className="standby">TIDECUE STUDIO <small>等待本机舞台</small></div>;
 }
 
 createRoot(document.getElementById('stage')!).render(<Output/>);

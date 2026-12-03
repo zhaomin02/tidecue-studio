@@ -7,13 +7,14 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, ipc::Response};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    audio, network,
-    settings::{Result, SecretField, SecretUpdate, Secrets, Settings, Store},
+    audio, avatar, network,
+    profiles::{LanguageProfile, VoiceProfile, valid_id},
+    settings::{Network, Result, SecretUpdate, Secrets, Settings, Store},
     stage::{self, Frame},
 };
 
@@ -39,6 +40,78 @@ impl Action {
             Self::Speak => "人工播报",
         }
     }
+
+    fn is_test(self) -> bool {
+        matches!(self, Self::LanguageTest | Self::VoiceTest)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ModelDraft {
+    Language {
+        profile: LanguageProfile,
+        persona: String,
+    },
+    Voice {
+        profile: VoiceProfile,
+        output_device: String,
+    },
+}
+
+#[derive(Deserialize)]
+struct TestDraft {
+    request_id: String,
+    model: ModelDraft,
+    network: Network,
+    secrets: Vec<SecretUpdate>,
+}
+
+impl TestDraft {
+    fn prepare(
+        self,
+        action: Action,
+        saved: &Settings,
+        credentials: &Secrets,
+    ) -> Result<(Settings, Secrets, String)> {
+        if !valid_id(&self.request_id) {
+            return Err("测试请求标识无效。".into());
+        }
+        let mut settings = saved.clone();
+        settings.network = self.network;
+        let (service, key) = match self.model {
+            ModelDraft::Language { profile, persona } if action == Action::LanguageTest => {
+                profile.validate()?;
+                let key = profile.key_field();
+                settings.active_language = profile.id.clone();
+                settings.language_profiles = vec![profile];
+                settings.persona = persona;
+                (network::Service::Language, key)
+            }
+            ModelDraft::Voice {
+                profile,
+                output_device,
+            } if action == Action::VoiceTest => {
+                profile.validate()?;
+                let key = profile.key_field();
+                settings.active_voice = profile.id.clone();
+                settings.voice_profiles = vec![profile];
+                settings.output_device = output_device;
+                (network::Service::Voice, key)
+            }
+            _ => return Err("测试类型与配置档不匹配。".into()),
+        };
+        let (_, proxy_key) = network::effective(&settings.network, service);
+        if self
+            .secrets
+            .iter()
+            .any(|update| update.field != key && update.field != proxy_key)
+        {
+            return Err("测试只能使用当前配置档和所选代理的凭据。".into());
+        }
+        let secrets = credentials.reconcile(saved, &settings, self.secrets)?;
+        Ok((settings, secrets, self.request_id))
+    }
 }
 
 struct Active {
@@ -54,6 +127,23 @@ struct Entry {
     message: String,
 }
 
+#[derive(Clone, Serialize)]
+struct TestResult {
+    request_id: String,
+    status: TestStatus,
+    message: String,
+    sample: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TestStatus {
+    Running,
+    Passed,
+    Failed,
+    Stopped,
+}
+
 #[derive(Default)]
 struct Runtime {
     output: Option<stage::Running>,
@@ -63,9 +153,9 @@ struct Runtime {
     confirmed: bool,
     paused: bool,
     note: String,
-    language_check: String,
-    voice_check: String,
-    language_sample: String,
+    language_test: Option<TestResult>,
+    voice_test: Option<TestResult>,
+    pipeline_sample: Option<String>,
     log: VecDeque<Entry>,
     demo_complete: bool,
 }
@@ -88,6 +178,14 @@ impl Runtime {
             active.cancel.cancel();
         }
     }
+
+    fn record_test(&mut self, action: Action, result: TestResult) {
+        match action {
+            Action::LanguageTest => self.language_test = Some(result),
+            Action::VoiceTest => self.voice_test = Some(result),
+            _ => {}
+        }
+    }
 }
 
 fn timestamp() -> u64 {
@@ -99,6 +197,7 @@ fn timestamp() -> u64 {
 
 struct Inner {
     store: Mutex<Store>,
+    avatars: Mutex<avatar::Library>,
     runtime: Mutex<Runtime>,
     frame: Arc<Mutex<Frame>>,
     transition: tokio::sync::Mutex<()>,
@@ -114,38 +213,42 @@ struct Work {
     settings: Settings,
     secrets: Secrets,
     device: String,
+    test_request: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Snapshot {
     version: &'static str,
     settings: Settings,
-    secrets: Vec<SecretField>,
+    secrets: Vec<String>,
     recovery: Option<String>,
     backup: bool,
     stage_url: Option<String>,
     frame: Frame,
+    avatars: avatar::Catalog,
     active: Option<Action>,
     cancelling: bool,
     confirmed: bool,
     paused: bool,
     demo_complete: bool,
     note: String,
-    language_check: String,
-    voice_check: String,
-    language_sample: String,
+    language_test: Option<TestResult>,
+    voice_test: Option<TestResult>,
+    pipeline_sample: Option<String>,
     log: Vec<Entry>,
 }
 
 impl Studio {
     fn open(directory: PathBuf) -> Result<Self> {
         let store = Store::open(directory)?;
+        let avatars = avatar::Library::open(store.directory());
         let frame = Frame {
             scene: store.settings().scene.clone(),
             ..Frame::default()
         };
         Ok(Self(Arc::new(Inner {
             store: Mutex::new(store),
+            avatars: Mutex::new(avatars),
             runtime: Mutex::new(Runtime::default()),
             frame: Arc::new(Mutex::new(frame)),
             transition: tokio::sync::Mutex::new(()),
@@ -163,6 +266,7 @@ impl Studio {
             backup: store.has_backup(),
             stage_url: runtime.output.as_ref().map(|output| output.url.clone()),
             frame: self.0.frame.lock().expect("studio frame").clone(),
+            avatars: self.0.avatars.lock().expect("avatar library").catalog(),
             active: runtime.active.as_ref().map(|active| active.action),
             cancelling: runtime
                 .active
@@ -172,9 +276,9 @@ impl Studio {
             paused: runtime.paused,
             demo_complete: runtime.demo_complete,
             note: runtime.note.clone(),
-            language_check: runtime.language_check.clone(),
-            voice_check: runtime.voice_check.clone(),
-            language_sample: runtime.language_sample.clone(),
+            language_test: runtime.language_test.clone(),
+            voice_test: runtime.voice_test.clone(),
+            pipeline_sample: runtime.pipeline_sample.clone(),
             log: runtime.log.iter().cloned().collect(),
         }
     }
@@ -191,8 +295,14 @@ impl Studio {
         ))
     }
 
-    fn begin(&self, action: Action, approved: bool, text: &str) -> Result<Work> {
-        let (settings, secrets, _) = self.saved()?;
+    fn begin(
+        &self,
+        action: Action,
+        approved: bool,
+        text: &str,
+        test: Option<TestDraft>,
+    ) -> Result<Work> {
+        let (saved, credentials, _) = self.saved()?;
         let mut runtime = self.0.runtime.lock().expect("studio session");
         if runtime.active.is_some() {
             return Err("请等待当前操作完成，或先停止当前操作。".into());
@@ -214,22 +324,25 @@ impl Studio {
         if action == Action::PipelineTest && runtime.paused {
             return Err("模拟互动已暂停，可先恢复。".into());
         }
-        if matches!(action, Action::Speak | Action::PipelineTest)
-            && (text.trim().is_empty() || text.chars().count() > 280)
-        {
+        if action != Action::Rehearsal && (text.trim().is_empty() || text.chars().count() > 280) {
             return Err("请输入 1–280 个字符。".into());
         }
-        if matches!(action, Action::LanguageTest | Action::PipelineTest)
-            && secrets.get(SecretField::LanguageKey).is_none()
-        {
-            return Err("请先在「模型与声音」保存 DeepSeek API Key。".into());
+        let (settings, secrets, test_request) = match test {
+            Some(test) if action.is_test() => {
+                let (settings, secrets, request_id) = test.prepare(action, &saved, &credentials)?;
+                (settings, secrets, Some(request_id))
+            }
+            None if !action.is_test() => (saved, credentials, None),
+            _ => return Err("请从对应配置档发起测试。".into()),
+        };
+        if matches!(action, Action::LanguageTest | Action::PipelineTest) {
+            network::language_target(&settings, &secrets)?;
         }
         if matches!(
             action,
             Action::VoiceTest | Action::PipelineTest | Action::Speak
-        ) && (secrets.get(SecretField::VoiceKey).is_none() || settings.voice_id.is_empty())
-        {
-            return Err("请先保存 Fish Audio API Key 和已授权的音色 ID。".into());
+        ) {
+            network::voice_target(&settings, &secrets)?;
         }
         runtime.sequence += 1;
         let identity = runtime.sequence;
@@ -244,12 +357,19 @@ impl Studio {
             action,
             cancel: cancel.clone(),
         });
-        if action == Action::LanguageTest {
-            runtime.language_sample.clear();
-            runtime.language_check = "测试中…".into();
+        if let Some(request_id) = &test_request {
+            runtime.record_test(
+                action,
+                TestResult {
+                    request_id: request_id.clone(),
+                    status: TestStatus::Running,
+                    message: "测试中…".into(),
+                    sample: None,
+                },
+            );
         }
-        if action == Action::VoiceTest {
-            runtime.voice_check = "测试中…".into();
+        if action == Action::PipelineTest {
+            runtime.pipeline_sample = None;
         }
         runtime.push("info", format!("{}已开始。", action.title()));
         Ok(Work {
@@ -259,6 +379,7 @@ impl Studio {
             settings,
             secrets,
             device,
+            test_request,
         })
     }
 
@@ -283,11 +404,7 @@ impl Studio {
             Action::LanguageTest => {
                 let reply = interrupt(
                     &work.cancel,
-                    network::reply(
-                        &work.settings,
-                        &work.secrets,
-                        "请用一句不超过十个字的中文打招呼。",
-                    ),
+                    network::reply(&work.settings, &work.secrets, text),
                 )
                 .await?;
                 return Ok(Some(reply));
@@ -295,7 +412,6 @@ impl Studio {
             action => {
                 audio::check_device(&work.device)?;
                 let spoken = match action {
-                    Action::VoiceTest => "你好，这里是潮汐直播台。现在正在测试声音。".into(),
                     Action::PipelineTest => {
                         interrupt(
                             &work.cancel,
@@ -330,15 +446,16 @@ impl Studio {
             return;
         }
         runtime.active = None;
-        self.clear_frame();
+        if work.action != Action::LanguageTest {
+            self.clear_frame();
+        }
+        let mut sample = None;
         let (level, message) = if work.cancel.is_cancelled() {
             ("info", "已停止，不会补播。".into())
         } else {
             match result {
                 Ok(reply) => {
-                    if let Some(reply) = reply {
-                        runtime.language_sample = reply;
-                    }
+                    sample = reply;
                     if work.action == Action::Rehearsal {
                         runtime.demo_complete = true;
                     }
@@ -359,11 +476,22 @@ impl Studio {
                 Err(error) => ("error", error),
             }
         };
-        if work.action == Action::LanguageTest {
-            runtime.language_check = message.clone();
-        }
-        if work.action == Action::VoiceTest {
-            runtime.voice_check = message.clone();
+        if let Some(request_id) = work.test_request {
+            runtime.record_test(
+                work.action,
+                TestResult {
+                    request_id,
+                    status: match level {
+                        "ok" => TestStatus::Passed,
+                        "error" => TestStatus::Failed,
+                        _ => TestStatus::Stopped,
+                    },
+                    message: message.clone(),
+                    sample,
+                },
+            );
+        } else if work.action == Action::PipelineTest {
+            runtime.pipeline_sample = sample;
         }
         if work.action == Action::PipelineTest && level == "error" {
             runtime.paused = true;
@@ -396,6 +524,65 @@ fn studio_snapshot(studio: State<'_, Studio>) -> Snapshot {
     studio.snapshot()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AvatarFile {
+    Model,
+    Core,
+}
+
+#[tauri::command]
+async fn import_avatar_file(app: AppHandle, studio: State<'_, Studio>, kind: AvatarFile) -> Result<bool> {
+    let (label, extension) = match kind {
+        AvatarFile::Model => ("Live2D 模型入口（.model3.json）", "json"),
+        AvatarFile::Core => ("Live2D Cubism Core（.js）", "js"),
+    };
+    let file = tokio::task::spawn_blocking(move || app.dialog().file().set_title(label)
+        .add_filter(label, &[extension]).blocking_pick_file()).await.map_err(|_| "文件选择被中断。")?;
+    let Some(file) = file else { return Ok(false); };
+    let path = file.into_path().map_err(|_| "请选择一个本地文件。")?;
+    let _transition = studio.0.transition.lock().await;
+    {
+        let runtime = studio.0.runtime.lock().expect("studio session");
+        if runtime.output.is_some() || runtime.active.is_some() {
+            return Err("请先停止本机舞台和试听，再管理角色。".into());
+        }
+    }
+    let studio = studio.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let mut library = studio.0.avatars.lock().expect("avatar library");
+        match kind {
+            AvatarFile::Model => library.import(&path)?,
+            AvatarFile::Core => library.install_core(&path)?,
+        }
+        Ok(true)
+    }).await.map_err(|_| "导入本机文件被中断。")?
+}
+
+#[tauri::command]
+async fn remove_avatar(studio: State<'_, Studio>, id: String) -> Result<()> {
+    let _transition = studio.0.transition.lock().await;
+    let store = studio.0.store.lock().expect("studio data");
+    let runtime = studio.0.runtime.lock().expect("studio session");
+    if runtime.output.is_some() || runtime.active.is_some() {
+        return Err("请先停止本机舞台和试听，再管理角色。".into());
+    }
+    if store.settings().scene.avatar.as_deref() == Some(id.as_str()) {
+        return Err("请先切换到另一个角色并保存，再移除当前角色。".into());
+    }
+    studio.0.avatars.lock().expect("avatar library").remove(&id)
+}
+
+async fn load_avatar(studio: Studio, id: String) -> Result<Vec<u8>> {
+    tokio::task::spawn_blocking(move || studio.0.avatars.lock().expect("avatar library").payload(&id))
+        .await.map_err(|_| "读取本机角色被中断。")?
+}
+
+#[tauri::command]
+async fn avatar_payload(studio: State<'_, Studio>, id: String) -> Result<Response> {
+    load_avatar(studio.inner().clone(), id).await.map(Response::new)
+}
+
 #[tauri::command]
 async fn save_settings(
     studio: State<'_, Studio>,
@@ -409,33 +596,14 @@ async fn save_settings(
         return Err("请在当前操作结束后保存。".into());
     }
     let prior = store.settings().clone();
-    let check_language = prior.network != settings.network
-        || prior.language_model != settings.language_model
-        || prior.persona != settings.persona
-        || secrets.iter().any(|update| {
-            matches!(
-                update.field,
-                SecretField::LanguageKey | SecretField::DefaultProxy | SecretField::LanguageProxy
-            )
-        });
-    let check_voice = prior.network != settings.network
-        || prior.voice_model != settings.voice_model
-        || prior.voice_id != settings.voice_id
-        || prior.output_device != settings.output_device
-        || secrets.iter().any(|update| {
-            matches!(
-                update.field,
-                SecretField::VoiceKey | SecretField::DefaultProxy | SecretField::VoiceProxy
-            )
-        });
+    if prior.scene.avatar != settings.scene.avatar
+        && let Some(id) = &settings.scene.avatar
+        && !studio.0.avatars.lock().expect("avatar library").contains(id)
+    {
+        return Err("要启用的角色不在本机角色库中。".into());
+    }
     store.save(settings, secrets)?;
-    if check_language {
-        runtime.language_check.clear();
-        runtime.language_sample.clear();
-    }
-    if check_voice {
-        runtime.voice_check.clear();
-    }
+    runtime.pipeline_sample = None;
     let scene_changed = prior.scene != store.settings().scene
         || prior.output_device != store.settings().output_device;
     let output = runtime.output.is_some();
@@ -447,7 +615,7 @@ async fn save_settings(
         if output && scene_changed {
             "已保存；舞台和设备将在下次准备时应用。"
         } else {
-            "已保存；模型网络设置用于下一次请求。"
+            "已保存；启用档和模型网络设置用于下一次请求。"
         },
     );
     Ok(())
@@ -466,9 +634,10 @@ async fn start_action(
     action: Action,
     approved: bool,
     text: String,
+    test: Option<TestDraft>,
 ) -> Result<()> {
     let _transition = studio.0.transition.lock().await;
-    let work = studio.begin(action, approved, &text)?;
+    let work = studio.begin(action, approved, &text, test)?;
     let studio = studio.inner().clone();
     tauri::async_runtime::spawn(async move {
         let result = studio.perform(&work, text.trim()).await;
@@ -495,17 +664,25 @@ async fn prepare_stage(app: AppHandle, studio: State<'_, Studio>) -> Result<()> 
         }
     }
     let (settings, _, token) = studio.saved()?;
+    let avatar = match &settings.scene.avatar {
+        Some(id) => load_avatar(studio.inner().clone(), id.clone()).await.ok(),
+        None => None,
+    };
+    let avatar_missing = settings.scene.avatar.is_some() && avatar.is_none();
     let audio_ready = audio::check_device(&settings.output_device);
     *studio.0.frame.lock().expect("studio frame") = Frame {
         scene: settings.scene.clone(),
         ..Frame::default()
     };
-    let stage = stage::start(&app, settings.scene.port, token, studio.0.frame.clone()).await?;
+    let stage = stage::start(&app, settings.scene.port, token, studio.0.frame.clone(), avatar).await?;
     let mut runtime = studio.0.runtime.lock().expect("studio session");
     runtime.output = Some(stage);
     runtime.device = settings.output_device;
     runtime.confirmed = false;
     runtime.push("ok", "本机舞台已就绪。未验证平台开播，真实弹幕未接通。");
+    if avatar_missing {
+        runtime.push("error", "本机 Live2D 角色或渲染组件不可用；舞台使用月汐鳐。");
+    }
     if let Err(audio_error) = audio_ready {
         runtime.push("error", format!("仅画面已就绪：{audio_error}"));
     }
@@ -605,9 +782,9 @@ async fn restore_config(studio: State<'_, Studio>) -> Result<()> {
     }
     store.restore()?;
     studio.0.frame.lock().expect("studio frame").scene = store.settings().scene.clone();
-    runtime.language_sample.clear();
-    runtime.language_check.clear();
-    runtime.voice_check.clear();
+    runtime.language_test = None;
+    runtime.voice_test = None;
+    runtime.pipeline_sample = None;
     runtime.push("ok", "已恢复此版本的备份。");
     Ok(())
 }
@@ -711,7 +888,10 @@ pub fn run() {
             set_pause,
             backup_config,
             restore_config,
-            export_diagnostics
+            export_diagnostics,
+            import_avatar_file,
+            remove_avatar,
+            avatar_payload
         ])
         .run(tauri::generate_context!());
     if result.is_err() {
@@ -724,19 +904,30 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{profiles::LanguageConfig, settings::ProxyRule};
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
 
     #[test]
     fn rehearsal_is_exclusive_and_does_not_call_network() {
         let home = tempfile::tempdir().unwrap();
         let studio = Studio::open(home.path().into()).unwrap();
-        assert!(studio.begin(Action::LanguageTest, false, "").is_err());
-        assert!(studio.begin(Action::LanguageTest, true, "").is_err());
-        let work = studio.begin(Action::Rehearsal, false, "").unwrap();
-        assert!(studio.begin(Action::Rehearsal, false, "").is_err());
+        assert!(
+            studio
+                .begin(Action::LanguageTest, false, "你好", None)
+                .is_err()
+        );
+        assert!(
+            studio
+                .begin(Action::LanguageTest, true, "你好", None)
+                .is_err()
+        );
+        let work = studio.begin(Action::Rehearsal, false, "", None).unwrap();
+        assert!(studio.begin(Action::Rehearsal, false, "", None).is_err());
         studio.0.runtime.lock().unwrap().cancel();
         studio.finish(work, Err("模拟中断".into()));
         assert!(!studio.snapshot().demo_complete);
-        assert!(studio.begin(Action::Rehearsal, false, "").is_ok());
+        assert!(studio.begin(Action::Rehearsal, false, "", None).is_ok());
     }
 
     #[tokio::test]
@@ -746,5 +937,116 @@ mod tests {
         let result =
             interrupt::<()>(&cancel, async { panic!("cancelled request was started") }).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn draft_test_uses_the_confirmed_profile_without_saving_or_enabling_it() {
+        let home = tempfile::tempdir().unwrap();
+        let studio = Studio::open(home.path().into()).unwrap();
+        let settings_path = home.path().join("settings.json");
+        let original = std::fs::read(&settings_path).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let server = tokio::spawn(async move {
+            let app = Router::new().route("/v1/responses", post(async |Json(body): Json<Value>| {
+                assert_eq!(body["model"], "fixture-draft");
+                assert_eq!(body["instructions"], "未保存人设");
+                assert_eq!(body["input"], "测试草稿");
+                Json(json!({"status": "completed", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "测试完成"}]}]}))
+            }));
+            axum::serve(listener, app).await.unwrap();
+        });
+        let configured_draft = || TestDraft {
+            request_id: request_id.clone(),
+            model: ModelDraft::Language {
+                profile: LanguageProfile {
+                    id: id.clone(),
+                    name: "我的草稿".into(),
+                    config: LanguageConfig::Responses {
+                        base_url: base_url.clone(),
+                        model: "fixture-draft".into(),
+                    },
+                },
+                persona: "未保存人设".into(),
+            },
+            network: Network {
+                language: Some(ProxyRule::Direct),
+                ..Network::default()
+            },
+            secrets: vec![SecretUpdate {
+                field: format!("language:{id}"),
+                value: Some("fixture-draft-key".into()),
+            }],
+        };
+        assert!(
+            studio
+                .begin(
+                    Action::LanguageTest,
+                    false,
+                    "测试草稿",
+                    Some(configured_draft())
+                )
+                .is_err()
+        );
+        assert!(
+            studio
+                .begin(
+                    Action::PipelineTest,
+                    true,
+                    "测试草稿",
+                    Some(configured_draft())
+                )
+                .is_err()
+        );
+        let work = studio
+            .begin(
+                Action::LanguageTest,
+                true,
+                "测试草稿",
+                Some(configured_draft()),
+            )
+            .unwrap();
+        assert_eq!(
+            studio.snapshot().language_test.unwrap().status,
+            TestStatus::Running
+        );
+        assert!(
+            studio
+                .begin(
+                    Action::LanguageTest,
+                    true,
+                    "重复点击",
+                    Some(configured_draft())
+                )
+                .is_err()
+        );
+        let result = studio.perform(&work, "测试草稿").await;
+        studio.finish(work, result);
+        let snapshot = studio.snapshot();
+        let check = snapshot.language_test.unwrap();
+        assert_eq!(check.request_id, request_id);
+        assert_eq!(check.status, TestStatus::Passed);
+        assert_eq!(check.sample.as_deref(), Some("测试完成"));
+        assert_eq!(snapshot.settings, Settings::default());
+        assert!(snapshot.secrets.is_empty());
+        assert_eq!(std::fs::read(settings_path).unwrap(), original);
+        assert!(!home.path().join("previous.json").exists());
+        let work = studio
+            .begin(
+                Action::LanguageTest,
+                true,
+                "等会儿取消",
+                Some(configured_draft()),
+            )
+            .unwrap();
+        studio.0.runtime.lock().unwrap().cancel();
+        let result = studio.perform(&work, "等会儿取消").await;
+        studio.finish(work, result);
+        let check = studio.snapshot().language_test.unwrap();
+        assert_eq!(check.status, TestStatus::Stopped);
+        assert!(check.sample.is_none());
+        server.abort();
     }
 }

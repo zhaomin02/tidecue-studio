@@ -2,7 +2,7 @@ import { useId } from 'react';
 import type { Frame } from './types';
 import './scene.css';
 
-export function Scene({ frame, program = false }: { frame: Frame; program?: boolean }) {
+export function Scene({ frame, program = false, avatarSource }: { frame: Frame; program?: boolean; avatarSource?: AvatarSource }) {
   const { scene, subtitle, mouth } = frame;
   const gradient = useId();
   const stars = [[53, 54], [108, 104], [294, 67], [368, 109], [341, 178], [56, 193], [300, 204], [83, 157], [203, 48], [365, 62]];
@@ -44,8 +44,11 @@ export function Scene({ frame, program = false }: { frame: Frame; program?: bool
       </g>
       <path d="M57 240c53-19 104-9 154 7 37 12 83 15 143-4m-287 28c50-14 92-10 140 2 55 14 99 15 143-1" fill="none" stroke="#a687ea" opacity=".23"/>
     </svg>
+    {avatarSource && scene.avatar && <AvatarView key={`${avatarSource}:${scene.avatar}`} id={scene.avatar} source={avatarSource} mouth={mouth}/>}
     <div className="scene-title"><span>MOON TIDE RADIO</span><strong>{scene.title}</strong></div>
     {scene.subtitles && subtitle && <div className="scene-caption">{subtitle}</div>}
     <div className="scene-footer">27° N <span>✦</span> 月 汐 夜 航</div>
   </div>;
 }
+import { AvatarView } from './avatar-view';
+import type { AvatarSource } from './avatar-view';

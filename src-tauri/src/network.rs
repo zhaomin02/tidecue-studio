@@ -1,39 +1,28 @@
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use reqwest::{Client, Response, redirect::Policy};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 use url::{Host, Url};
 
-use crate::settings::{Network, ProxyRule, Result, SecretField, Secrets, Settings};
+use crate::{
+    profiles::{VoiceConfig, is_loopback},
+    providers::{self, CosyStream, MAX_AUDIO_BYTES},
+    settings::{
+        DEFAULT_PROXY, LANGUAGE_PROXY, Network, ProxyRule, Result, Secrets, Settings, VOICE_PROXY,
+        validate_proxy,
+    },
+};
 
-pub const LANGUAGE_URL: &str = "https://api.deepseek.com/chat/completions";
-pub const VOICE_URL: &str = "https://api.fish.audio/v1/tts";
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy)]
 pub enum Service {
     Language,
     Voice,
 }
 
 impl Service {
-    pub fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             Self::Language => "语言模型",
             Self::Voice => "语音模型",
-        }
-    }
-    fn endpoint(self) -> &'static str {
-        match self {
-            Self::Language => LANGUAGE_URL,
-            Self::Voice => VOICE_URL,
-        }
-    }
-    fn key(self) -> SecretField {
-        match self {
-            Self::Language => SecretField::LanguageKey,
-            Self::Voice => SecretField::VoiceKey,
         }
     }
 }
@@ -82,14 +71,14 @@ pub fn manual_address(address: &str) -> Result<Url> {
     Ok(proxy)
 }
 
-fn effective(network: &Network, service: Service) -> (&ProxyRule, SecretField) {
+pub fn effective(network: &Network, service: Service) -> (&ProxyRule, &'static str) {
     let (rule, field) = match service {
-        Service::Language => (&network.language, SecretField::LanguageProxy),
-        Service::Voice => (&network.voice, SecretField::VoiceProxy),
+        Service::Language => (&network.language, LANGUAGE_PROXY),
+        Service::Voice => (&network.voice, VOICE_PROXY),
     };
     rule.as_ref()
         .map(|rule| (rule, field))
-        .unwrap_or((&network.default, SecretField::DefaultProxy))
+        .unwrap_or((&network.default, DEFAULT_PROXY))
 }
 
 fn wildcard_matches(pattern: &str, host: &str) -> bool {
@@ -283,17 +272,19 @@ fn system_proxy(_: &Url) -> Result<Option<Url>> {
 }
 
 async fn client(
-    settings: &Settings,
+    network: &Network,
     secrets: &Secrets,
     service: Service,
+    target: &Url,
 ) -> Result<(Client, bool)> {
-    let (rule, field) = effective(&settings.network, service);
-    let target = Url::parse(service.endpoint()).map_err(|_| "内置服务地址无效。")?;
+    let (rule, field) = effective(network, service);
+    validate_route(target, rule)?;
+    let proxy_target = target.clone();
     let route = match rule {
         ProxyRule::Direct => None,
         ProxyRule::System => tokio::time::timeout(
             Duration::from_secs(10),
-            tokio::task::spawn_blocking(move || system_proxy(&target)),
+            tokio::task::spawn_blocking(move || system_proxy(&proxy_target)),
         )
         .await
         .map_err(|_| "Windows 自动代理解析超时；可以改用指定本机代理。")?
@@ -314,18 +305,32 @@ async fn client(
         }
     };
     let proxied = route.is_some();
-    Ok((build_client(route)?, proxied))
+    Ok((build_client(route, target.scheme() == "http")?, proxied))
 }
 
-fn build_client(route: Option<Url>) -> Result<Client> {
+fn validate_route(target: &Url, rule: &ProxyRule) -> Result<()> {
+    if target.scheme() == "http" && !(is_loopback(target) && *rule == ProxyRule::Direct) {
+        return Err("本机 HTTP 模型要求在「模型网络」为对应模型选择「不加应用代理」。".into());
+    }
+    validate_proxy(rule)
+}
+
+fn build_client(route: Option<Url>, local_http: bool) -> Result<Client> {
     let mut builder = Client::builder()
         .no_proxy()
-        .https_only(true)
+        .https_only(!local_http)
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(8))
         .read_timeout(Duration::from_secs(18))
         .timeout(Duration::from_secs(40));
+    if local_http {
+        let loopback = [
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)),
+        ];
+        builder = builder.resolve_to_addrs("localhost", &loopback);
+    }
     if let Some(route) = route {
         builder = builder.proxy(reqwest::Proxy::all(route).map_err(|_| "代理格式不受支持。")?);
     }
@@ -354,21 +359,29 @@ fn transport_error(error: reqwest::Error, service: Service, proxied: bool) -> St
     format!("{label}网络连接失败；请检查网络、代理或 TLS。")
 }
 
+fn check_response(response: &Response, service: Service) -> Result<()> {
+    let label = service.label();
+    match response.status().as_u16() {
+        200..=299 => Ok(()),
+        401 | 403 => Err(format!("{label}凭据无效或权限不足。")),
+        402 => Err(format!("{label}额度不足。")),
+        404 => Err(format!(
+            "{label}服务未找到（HTTP 404）；请检查 API 基础地址、协议及模型。"
+        )),
+        407 => Err(format!("{label}的代理需要验证，请检查代理用户名和密码。")),
+        429 => Err(format!("{label}请求达到服务限额，请稍后手动重试。")),
+        status => Err(format!("{label}服务拒绝请求（HTTP {status}）。")),
+    }
+}
+
 async fn response_bytes(
     mut response: Response,
     maximum: usize,
     service: Service,
     proxied: bool,
 ) -> Result<Vec<u8>> {
+    check_response(&response, service)?;
     let label = service.label();
-    match response.status().as_u16() {
-        200..=299 => {}
-        401 | 403 => return Err(format!("{label}凭据无效或权限不足。")),
-        402 => return Err(format!("{label}额度不足。")),
-        407 => return Err(format!("{label}的代理需要验证，请检查代理用户名和密码。")),
-        429 => return Err(format!("{label}请求达到服务限额，请稍后手动重试。")),
-        status => return Err(format!("{label}服务拒绝请求（HTTP {status}）。")),
-    }
     let mut output = Vec::new();
     if response
         .content_length()
@@ -389,79 +402,247 @@ async fn response_bytes(
     Ok(output)
 }
 
-#[derive(Deserialize)]
-struct Completion {
-    choices: Vec<Choice>,
+pub fn language_target<'scope>(
+    settings: &Settings,
+    secrets: &'scope Secrets,
+) -> Result<(Url, Option<&'scope str>)> {
+    let profile = settings.language()?;
+    settings.validate_persona()?;
+    if profile.config.model().is_empty() {
+        return Err("请填写当前语言配置档的模型 ID。".into());
+    }
+    let target = profile.config.endpoint()?;
+    validate_route(&target, effective(&settings.network, Service::Language).0)?;
+    let key = secrets.get(&profile.key_field());
+    if key.is_none() && !is_loopback(&target) {
+        return Err("请填写当前语言配置档的 API 密钥。".into());
+    }
+    Ok((target, key))
 }
-#[derive(Deserialize)]
-struct Choice {
-    message: Message,
-}
-#[derive(Deserialize)]
-struct Message {
-    content: Option<String>,
+
+pub fn voice_target<'scope>(
+    settings: &Settings,
+    secrets: &'scope Secrets,
+) -> Result<(Url, &'scope str)> {
+    let profile = settings.voice()?;
+    settings.validate_device()?;
+    let target = profile.config.endpoint()?;
+    validate_route(&target, effective(&settings.network, Service::Voice).0)?;
+    if profile.config.voice_id().is_empty() {
+        return Err("请填写当前语音配置档有权使用的音色 ID。".into());
+    }
+    let key = secrets
+        .get(&profile.key_field())
+        .ok_or("请填写当前语音配置档的 API 密钥。")?;
+    Ok((target, key))
 }
 
 pub async fn reply(settings: &Settings, secrets: &Secrets, text: &str) -> Result<String> {
     let service = Service::Language;
-    let key = secrets
-        .get(service.key())
-        .ok_or("请先保存 DeepSeek API Key。")?;
-    let (client, proxied) = client(settings, secrets, service).await?;
-    let response = client.post(service.endpoint()).bearer_auth(key).json(&json!({
-        "model": settings.language_model,
-        "messages": [{"role": "system", "content": settings.persona}, {"role": "user", "content": text}],
-        "thinking": {"type": "disabled"}, "stream": false, "max_tokens": 256
-    })).send().await.map_err(|error| transport_error(error, service, proxied))?;
+    let (target, key) = language_target(settings, secrets)?;
+    let profile = settings.language()?;
+    let (client, proxied) = client(&settings.network, secrets, service, &target).await?;
+    let response = providers::language_request(
+        &client,
+        target,
+        &profile.config,
+        key,
+        &settings.persona,
+        text,
+    )?
+    .send()
+    .await
+    .map_err(|error| transport_error(error, service, proxied))?;
     let bytes = response_bytes(response, 1_048_576, service, proxied).await?;
-    let result: Completion =
-        serde_json::from_slice(&bytes).map_err(|_| "语言模型返回的内容无法读取。")?;
-    let reply: String = result
-        .choices
-        .into_iter()
-        .next()
-        .and_then(|choice| choice.message.content)
-        .unwrap_or_default()
-        .trim()
-        .chars()
-        .filter(|char| !char.is_control() || *char == '\n')
-        .take(280)
-        .collect();
-    if reply.is_empty() {
-        return Err("语言模型没有返回有效文本。".into());
-    }
-    Ok(reply)
+    providers::language_reply(&profile.config, &bytes, key)
 }
 
 pub async fn synthesize(settings: &Settings, secrets: &Secrets, text: &str) -> Result<Vec<u8>> {
     let service = Service::Voice;
-    let key = secrets
-        .get(service.key())
-        .ok_or("请先保存 Fish Audio API Key。")?;
-    if settings.voice_id.is_empty() {
-        return Err("请先填写你有使用权的 Fish Audio 音色 ID。".into());
-    }
-    let (client, proxied) = client(settings, secrets, service).await?;
-    let response = client
-        .post(service.endpoint())
-        .bearer_auth(key)
-        .header("model", &settings.voice_model)
-        .json(&json!({
-            "text": text, "reference_id": settings.voice_id, "format": "wav", "sample_rate": 44100
-        }))
+    let (target, key) = voice_target(settings, secrets)?;
+    let profile = settings.voice()?;
+    let (client, proxied) = client(&settings.network, secrets, service, &target).await?;
+    let mut response = providers::voice_request(&client, target, &profile.config, key, text)
         .send()
         .await
         .map_err(|error| transport_error(error, service, proxied))?;
-    response_bytes(response, 16 * 1024 * 1024, service, proxied).await
+    if matches!(&profile.config, VoiceConfig::FishAudio { .. }) {
+        return response_bytes(response, MAX_AUDIO_BYTES, service, proxied).await;
+    }
+    check_response(&response, service)?;
+    if !response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"))
+        })
+    {
+        return Err("百炼 CosyVoice 未返回合成事件，请检查北京业务空间和 API 密钥。".into());
+    }
+    let mut stream = CosyStream::default();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_error(error, service, proxied))?
+    {
+        if stream.feed(&chunk)? {
+            break;
+        }
+    }
+    stream.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::{
+        AnthropicAuth, AnthropicVersion, ChatConnection, FISH_URL, LanguageConfig,
+    };
+    use crate::settings::SecretUpdate;
+    use axum::{Json, Router, extract::OriginalUri, http::HeaderMap, routing::post};
+    use serde_json::{Value, json};
+    const LANGUAGE_URL: &str = "https://api.deepseek.com/chat/completions";
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[tokio::test]
+    async fn all_language_protocols_send_the_expected_wire_format() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!(
+            "http://localhost:{}/tenant/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let app = Router::new().route("/tenant/v1/{*endpoint}", post(async |OriginalUri(uri): OriginalUri, headers: HeaderMap, Json(payload): Json<Value>| {
+            assert_eq!(payload["stream"], false);
+            let body = match uri.path() {
+                "/tenant/v1/chat/completions" => {
+                    assert_eq!(payload["messages"][0]["content"], "测试人设");
+                    assert_eq!(payload["messages"][1]["content"], "测试输入");
+                    if payload["model"] == "fixture-compatible" {
+                        assert!(!headers.contains_key("authorization"));
+                        assert_eq!(payload["messages"][0]["role"], "system");
+                        assert_eq!(payload["max_tokens"], 256);
+                        assert!(payload.get("max_completion_tokens").is_none());
+                    } else {
+                        assert_eq!(headers["authorization"], "Bearer fixture-key");
+                        assert_eq!(payload["messages"][0]["role"], "developer");
+                        assert_eq!(payload["max_completion_tokens"], 1024);
+                        assert_eq!(payload["store"], false);
+                    }
+                    json!({ "choices": [{ "message": { "content": "Chat 回复" } }] })
+                }
+                "/tenant/v1/responses" => {
+                    assert_eq!(headers["authorization"], "Bearer fixture-key");
+                    assert_eq!(payload["instructions"], "测试人设");
+                    assert_eq!(payload["input"], "测试输入");
+                    assert_eq!(payload["store"], false);
+                    assert!(payload.get("messages").is_none());
+                    json!({ "status": "completed", "output": [{ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Responses 回复" }] }] })
+                }
+                "/tenant/v1/messages" => {
+                    if payload["model"] == "fixture-legacy" {
+                        assert_eq!(headers["anthropic-version"], "2023-06-01");
+                        assert_eq!(headers["x-api-key"], "fixture-key");
+                        assert!(!headers.contains_key("authorization"));
+                    } else {
+                        assert_eq!(headers["anthropic-version"], "2026-10-21");
+                        assert_eq!(headers["authorization"], "Bearer fixture-key");
+                        assert!(!headers.contains_key("x-api-key"));
+                    }
+                    assert_eq!(payload["system"], "测试人设");
+                    assert_eq!(payload["messages"], json!([{ "role": "user", "content": "测试输入" }]));
+                    json!({ "content": [{ "type": "thinking", "thinking": "ignored" }, { "type": "text", "text": "Messages 回复" }], "stop_reason": "end_turn" })
+                }
+                _ => panic!("unexpected protocol endpoint"),
+            };
+            Json(body)
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut settings = Settings {
+            persona: "测试人设".into(),
+            ..Settings::default()
+        };
+        for (config, needs_key, expected) in [
+            (
+                LanguageConfig::ChatCompletions {
+                    connection: ChatConnection::Openai {
+                        base_url: base_url.clone(),
+                    },
+                    model: "fixture-chat".into(),
+                },
+                true,
+                "Chat 回复",
+            ),
+            (
+                LanguageConfig::ChatCompletions {
+                    connection: ChatConnection::Compatible {
+                        base_url: base_url.clone(),
+                    },
+                    model: "fixture-compatible".into(),
+                },
+                false,
+                "Chat 回复",
+            ),
+            (
+                LanguageConfig::Responses {
+                    base_url: base_url.clone(),
+                    model: "fixture-responses".into(),
+                },
+                true,
+                "Responses 回复",
+            ),
+            (
+                LanguageConfig::AnthropicMessages {
+                    base_url: base_url.clone(),
+                    model: "fixture-messages".into(),
+                    auth: AnthropicAuth::Bearer,
+                    version: AnthropicVersion::Current,
+                },
+                true,
+                "Messages 回复",
+            ),
+            (
+                LanguageConfig::AnthropicMessages {
+                    base_url: base_url.clone(),
+                    model: "fixture-legacy".into(),
+                    auth: AnthropicAuth::ApiKey,
+                    version: AnthropicVersion::Legacy,
+                },
+                true,
+                "Messages 回复",
+            ),
+        ] {
+            settings.language_profiles[0].config = config;
+            settings.network.language = None;
+            assert!(language_target(&settings, &Secrets::default()).is_err());
+            settings.network.language = Some(ProxyRule::Direct);
+            let secrets = if needs_key {
+                Secrets::default()
+                    .reconcile(
+                        &settings,
+                        &settings,
+                        vec![SecretUpdate {
+                            field: settings.language().unwrap().key_field(),
+                            value: Some("fixture-key".into()),
+                        }],
+                    )
+                    .unwrap()
+            } else {
+                Secrets::default()
+            };
+            assert_eq!(
+                reply(&settings, &secrets, "测试输入").await.unwrap(),
+                expected
+            );
+        }
+        server.abort();
+    }
 
     #[test]
     fn both_services_share_the_default_but_can_override_it() {
@@ -475,26 +656,26 @@ mod tests {
         };
         assert_eq!(
             effective(&network, Service::Language),
-            (&manual, SecretField::DefaultProxy)
+            (&manual, DEFAULT_PROXY)
         );
         assert_eq!(
             effective(&network, Service::Voice),
-            (&manual, SecretField::DefaultProxy)
+            (&manual, DEFAULT_PROXY)
         );
         network.language = Some(ProxyRule::Direct);
         assert_eq!(
             effective(&network, Service::Language),
-            (&ProxyRule::Direct, SecretField::LanguageProxy)
+            (&ProxyRule::Direct, LANGUAGE_PROXY)
         );
         assert_eq!(
             effective(&network, Service::Voice),
-            (&manual, SecretField::DefaultProxy)
+            (&manual, DEFAULT_PROXY)
         );
         network.language = None;
         network.voice = Some(ProxyRule::Direct);
         assert_eq!(
             effective(&network, Service::Voice),
-            (&ProxyRule::Direct, SecretField::VoiceProxy)
+            (&ProxyRule::Direct, VOICE_PROXY)
         );
     }
 
@@ -552,7 +733,7 @@ mod tests {
             connection.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
         });
         assert!(
-            build_client(Some(route))
+            build_client(Some(route), false)
                 .unwrap()
                 .post(LANGUAGE_URL)
                 .send()
@@ -587,9 +768,9 @@ mod tests {
                 .unwrap();
         });
         assert!(
-            build_client(Some(route))
+            build_client(Some(route), false)
                 .unwrap()
-                .post(VOICE_URL)
+                .post(FISH_URL)
                 .send()
                 .await
                 .is_err()

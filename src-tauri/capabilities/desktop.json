@@ -6,6 +6,6 @@
   "permissions": [
     "allow-studio-snapshot", "allow-save-settings", "allow-audio-devices", "allow-start-action", "allow-stop-action",
     "allow-prepare-stage", "allow-stop-stage", "allow-confirm-platform", "allow-set-pause", "allow-backup-config",
-    "allow-restore-config", "allow-export-diagnostics"
+    "allow-restore-config", "allow-export-diagnostics", "allow-import-avatar-file", "allow-remove-avatar", "allow-avatar-payload"
   ]
 }

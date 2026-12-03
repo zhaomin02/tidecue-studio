@@ -11,7 +11,7 @@ function Invoke-Step {
 $package = Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json
 $configuration = Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json
 if ($configuration.version -ne $package.version -or $package.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Package versions do not match.' }
-$name = "TideCueStudioNext-v$($package.version)"
+$name = "TideCueStudio-v$($package.version)"
 $target = 'x86_64-pc-windows-msvc'
 $scratch = Join-Path $root ('.build/package-' + [guid]::NewGuid().ToString('N'))
 $out = Join-Path $root "release/$name"
@@ -36,7 +36,7 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Desktop binary n
 $manifest = (& cargo metadata --locked --format-version 1 --filter-platform $target --manifest-path src-tauri/Cargo.toml) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Could not inventory Cargo dependencies.' }
 $inventory = [Collections.Generic.List[string]]::new()
-$inventory.Add('TideCue Studio Next - dependency inventory (includes build and target-specific entries)')
+$inventory.Add('TideCue Studio - dependency inventory (includes build and target-specific entries)')
 $inventory.Add('Cargo.lock and package-lock.json identify exact package sources. See accompanying notices.')
 $inventory.Add('')
 foreach ($dependency in ($manifest.packages | Sort-Object name,version)) {
@@ -67,6 +67,8 @@ foreach ($dependency in ($npmEntries | Sort-Object name)) {
 $nsisRoot = Join-Path $env:LOCALAPPDATA 'tauri'
 $nsis = Get-ChildItem -LiteralPath $nsisRoot -Directory -Filter 'NSIS-*' -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'COPYING') } | Select-Object -First 1
 if ($nsis) { Copy-Item -LiteralPath (Join-Path $nsis.FullName 'COPYING') -Destination (Join-Path $notices 'NSIS-COPYING.txt'); $inventory.Add("Installer tooling: $($nsis.Name) (see NSIS-COPYING.txt)") }
+Copy-Item -LiteralPath 'src-tauri/windows/TAURI-LICENSE-MIT.txt' -Destination $notices
+$inventory.Add('Installer template: Tauri CLI 2.13.0, licensed under MIT (see TAURI-LICENSE-MIT.txt)')
 $inventory | Set-Content -LiteralPath (Join-Path $out 'THIRD-PARTY-LICENSES.txt') -Encoding utf8
 
 Copy-Item -LiteralPath $exe,'LICENSE','docs/windows-package.txt',(Join-Path $out 'THIRD-PARTY-LICENSES.txt') -Destination $portable
@@ -74,15 +76,17 @@ Copy-Item -LiteralPath $notices -Destination (Join-Path $portable 'licenses') -R
 Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $out "$name-win-x64-setup.exe") -Force
 
 $sourceFiles = @(
-    '.github/workflows/windows-preview.yml', '.gitignore', 'LICENSE', 'README.md',
+    '.github/workflows/windows-preview.yml', '.gitignore', 'AGENTS.md', 'LICENSE', 'README.md',
     'branding/moon-tide.svg', 'docs/release-gates.md', 'docs/windows-package.txt',
     'scripts/package-windows.ps1', 'tests/logic.test.mjs',
     'index.html', 'stage.html', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',
-    'src/App.tsx', 'src/logic.ts', 'src/main.tsx', 'src/output.css', 'src/output.tsx',
+    'src/App.tsx', 'src/avatar-view.tsx', 'src/avatar-worker.ts', 'src/logic.ts', 'src/main.tsx', 'src/models.tsx', 'src/output.css', 'src/output.tsx',
     'src/panels.tsx', 'src/scene.css', 'src/scene.tsx', 'src/styles.css', 'src/types.ts',
     'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src-tauri/build.rs', 'src-tauri/tauri.conf.json',
-    'src-tauri/capabilities/desktop.json', 'src-tauri/src/audio.rs', 'src-tauri/src/main.rs',
-    'src-tauri/src/network.rs', 'src-tauri/src/settings.rs', 'src-tauri/src/stage.rs', 'src-tauri/src/studio.rs'
+    'src-tauri/capabilities/desktop.json', 'src-tauri/src/audio.rs', 'src-tauri/src/avatar.rs', 'src-tauri/src/main.rs',
+    'src-tauri/src/network.rs', 'src-tauri/src/profiles.rs', 'src-tauri/src/providers.rs',
+    'src-tauri/src/settings.rs', 'src-tauri/src/stage.rs', 'src-tauri/src/studio.rs',
+    'src-tauri/windows/installer.nsi', 'src-tauri/windows/TAURI-LICENSE-MIT.txt'
 )
 foreach ($relative in $sourceFiles) {
     $sourceFile = Join-Path $root $relative

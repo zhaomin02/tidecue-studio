@@ -4070,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "tidecue-studio-next"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4079,6 +4079,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

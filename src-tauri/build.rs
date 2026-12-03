@@ -12,6 +12,9 @@ fn main() {
         "backup_config",
         "restore_config",
         "export_diagnostics",
+        "import_avatar_file",
+        "remove_avatar",
+        "avatar_payload",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Tauri build configuration");
