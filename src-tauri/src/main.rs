@@ -7,6 +7,7 @@ mod profiles;
 mod providers;
 mod settings;
 mod stage;
+mod startup;
 mod studio;
 
 fn main() {

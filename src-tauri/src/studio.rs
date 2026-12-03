@@ -16,6 +16,7 @@ use crate::{
     profiles::{LanguageProfile, VoiceProfile, valid_id},
     settings::{Network, Result, SecretUpdate, Secrets, Settings, Store},
     stage::{self, Frame},
+    startup,
 };
 
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -853,13 +854,11 @@ fn init_error(detail: &str) {
 
 pub fn run() {
     let result = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| startup::activate(app)))
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol(startup::SCHEME, |context, request| {
+            startup::asset(context.webview_label(), &request)
+        })
         .setup(|app| {
             let home = std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
@@ -867,10 +866,17 @@ pub fn run() {
                 .join("TideCueStudioNext");
             let studio = Studio::open(home).map_err(std::io::Error::other)?;
             app.manage(studio);
+            startup::launch(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed)
+            if window.label() == startup::LABEL
+                && matches!(event, tauri::WindowEvent::CloseRequested { .. })
+            {
+                window.app_handle().exit(0);
+            }
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::Destroyed)
                 && let Some(studio) = window.try_state::<Studio>()
             {
                 studio.exit();

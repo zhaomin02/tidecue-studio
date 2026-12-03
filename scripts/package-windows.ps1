@@ -85,7 +85,7 @@ $sourceFiles = @(
     'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src-tauri/build.rs', 'src-tauri/tauri.conf.json',
     'src-tauri/capabilities/desktop.json', 'src-tauri/src/audio.rs', 'src-tauri/src/avatar.rs', 'src-tauri/src/main.rs',
     'src-tauri/src/network.rs', 'src-tauri/src/profiles.rs', 'src-tauri/src/providers.rs',
-    'src-tauri/src/settings.rs', 'src-tauri/src/stage.rs', 'src-tauri/src/studio.rs',
+    'src-tauri/src/settings.rs', 'src-tauri/src/stage.rs', 'src-tauri/src/startup.html', 'src-tauri/src/startup.rs', 'src-tauri/src/studio.rs',
     'src-tauri/windows/installer.nsi', 'src-tauri/windows/TAURI-LICENSE-MIT.txt'
 )
 foreach ($relative in $sourceFiles) {

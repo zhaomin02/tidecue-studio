@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>潮汐直播台 · 正在启动</title>
+  <style>
+    :root { color-scheme: dark; background: #1a1124; color: #f3eafb; font-family: 'Microsoft YaHei UI', sans-serif; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; }
+    main { width: min(342px, calc(100% - 40px)); display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: center; column-gap: 18px; }
+    .emblem svg { width: 62px; height: 62px; display: block; }
+    .signature { margin: 0; color: #c8a3e6; font: 10px 'Cascadia Mono', Consolas, monospace; letter-spacing: .18em; }
+    h1 { margin: 4px 0 8px; font-size: 24px; line-height: 1.25; font-weight: 650; }
+    .status { margin: 0 0 10px; color: #e1cde9; font-size: 12px; }
+    .track { height: 2px; border-radius: 2px; background: #4e365d; overflow: hidden; }
+    .track::before { content: ''; display: block; width: 40%; height: 100%; border-radius: inherit; background: #ca9bff; animation: tide 1.35s ease-in-out infinite alternate; }
+    @keyframes tide { to { transform: translateX(150%); } }
+    @media (prefers-reduced-motion: reduce) { .track::before { animation: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="emblem" aria-hidden="true">%MOON_TIDE%</div>
+    <div>
+      <p class="signature">TIDECUE STUDIO</p>
+      <h1>潮汐直播台</h1>
+      <p class="status" role="status">正在加载工作台…</p>
+      <div class="track" aria-hidden="true"></div>
+    </div>
+  </main>
+</body>
+</html>

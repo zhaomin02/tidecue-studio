@@ -11,7 +11,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "潮汐直播台 · TideCue Studio", "width": 1380, "height": 910, "minWidth": 770, "minHeight": 650, "center": true, "theme": "Light", "backgroundColor": "#f6f6f6" }],
+    "windows": [{ "label": "main", "title": "潮汐直播台 · TideCue Studio", "create": false, "visible": false, "width": 1380, "height": 910, "minWidth": 770, "minHeight": 650, "center": true, "theme": "Light", "backgroundColor": "#f6f6f6" }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
     }
