@@ -1,14 +1,14 @@
 import { AudioLines, Headphones, MessageSquare, Plus, RefreshCw, Sparkles, Square } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { errorText, keyField, languageBase, languageCatalogContext, languageProvider, languageProviders, modelListIssue, modelURL, zhipuBase, zhipuCandidates } from './logic';
+import { errorText, keyField, languageBase, languageCatalogContext, languageProvider, languageProviders, modelListIssue, modelURL, zhipuBase, zhipuCandidates, zhipuCodingBase } from './logic';
 import { SecretInput, Tag } from './panels';
 import type { SecretProps } from './panels';
 import { deepseekBase } from './types';
 import type { LanguageConfig, LanguageProfile, ModelDraft, ModelKind, Profile, Settings, Snapshot, TestResult, VoiceConfig } from './types';
 
 const openaiBase = 'https://api.openai.com/v1';
-const languagePresets = ['deepseek', 'zhipu', 'compatible'] as const;
+const languagePresets = ['deepseek', 'zhipu', 'zhipu_coding', 'compatible'] as const;
 const advancedLanguagePresets = ['openai', 'responses', 'anthropic_messages'] as const;
 const voiceProviders = { fish_audio: 'Fish Audio', cosyvoice: '阿里云百炼 CosyVoice（北京）' } as const;
 const voicePresets = ['fish_audio', 'cosyvoice'] as const;
@@ -16,8 +16,9 @@ const voicePresets = ['fish_audio', 'cosyvoice'] as const;
 function defaultLanguage(provider: keyof typeof languageProviders): LanguageConfig {
   if (provider === 'anthropic_messages') return { protocol: provider, base_url: 'https://api.anthropic.com/v1', model: '', auth: 'bearer', version: '2026-10-21' };
   if (provider === 'responses') return { protocol: provider, base_url: openaiBase, model: '' };
-  const base_url = ({ deepseek: deepseekBase, zhipu: zhipuBase, openai: openaiBase, compatible: '' })[provider];
-  return { protocol: 'chat_completions', connection: { format: provider, base_url }, model: '' };
+  const base_url = ({ deepseek: deepseekBase, zhipu: zhipuBase, zhipu_coding: zhipuCodingBase, openai: openaiBase, compatible: '' })[provider];
+  const format = provider === 'zhipu_coding' ? 'zhipu' : provider;
+  return { protocol: 'chat_completions', connection: { format, base_url }, model: '' };
 }
 
 function defaultVoice(provider: VoiceConfig['provider']): VoiceConfig {
@@ -76,11 +77,12 @@ function ProfileManager<Config, Provider extends string>({ profiles, profile, cu
 }
 
 function LanguageConnection({ config, change }: { config: LanguageConfig; change: (config: LanguageConfig) => void }) {
+  const codingPlan = languageProvider(config) === 'zhipu_coding';
   return <label className="field"><span className="field-label">Base URL</span><input className="input" maxLength={512} spellCheck={false} autoComplete="off"
-    placeholder="https://服务地址/v1" value={languageBase(config)} onChange={event => {
+    placeholder="https://服务地址/v1" value={languageBase(config)} readOnly={codingPlan} onChange={event => {
       const base_url = event.target.value.trim();
       change(config.protocol === 'chat_completions' ? { ...config, connection: { ...config.connection, base_url } } : { ...config, base_url });
-    }}/><small className="hint">保留服务商的路径前缀，不填接口路径。更改地址后须重填密钥。</small></label>;
+    }}/><small className="hint">{codingPlan ? '固定使用套餐专用地址，不会切换到标准 API。' : '保留服务商的路径前缀，不填接口路径。更改地址后须重填密钥。'}</small></label>;
 }
 
 type Catalog = { status: 'idle' | 'loading' } | { status: 'ready'; ids: string[] } | { status: 'error'; message: string };
@@ -93,6 +95,7 @@ function LanguageModelField({ profile, change, issue, listModels }: {
   const [catalog, setCatalog] = useState<Catalog>({ status: 'idle' });
   const [manual, setManual] = useState(false);
   const loading = useRef(false);
+  const codingPlan = languageProvider(config) === 'zhipu_coding';
   const remote = config.protocol === 'chat_completions' && config.connection.format !== 'zhipu';
   const candidates = zhipuCandidates(config);
   const ids = remote && catalog.status === 'ready' ? catalog.ids : candidates;
@@ -104,7 +107,8 @@ function LanguageModelField({ profile, change, issue, listModels }: {
       : catalog.status === 'error' ? catalog.message
       : catalog.status === 'ready' ? ids.length ? `已获取 ${ids.length} 个模型 ID，请手动选择语言模型。` : '服务未返回可用的模型 ID，可手动填写。'
       : issue ?? '只获取模型 ID，不发送测试文本。'
-    : candidates.length ? '智谱官方候选，不代表当前账号已开通。' : undefined;
+    : codingPlan ? '直播台不在智谱的套餐适用工具列表中，请仅在获智谱授权时使用。候选不代表账号已开通。'
+      : candidates.length ? '使用智谱标准 API 密钥，不消耗 Coding Plan 额度。官方候选不代表账号已开通。' : undefined;
 
   async function fetchModels() {
     if (loading.current || issue) return;
@@ -193,6 +197,7 @@ export function ModelsPanel({ draft, change, snapshot, devices, refresh, test, r
   };
   const languageKey = keyField('language', language.id);
   const voiceKey = keyField('voice', voice.id);
+  const provider = languageProvider(language.config);
   const hasLanguageKey = secrets.edits[languageKey] === undefined ? secrets.saved.includes(languageKey) : !!secrets.edits[languageKey];
   const cancelling = !!snapshot?.cancelling;
   const voiceConfig = voice.config;
@@ -204,11 +209,11 @@ export function ModelsPanel({ draft, change, snapshot, devices, refresh, test, r
           <ProfileSelector label="语言" profiles={draft.language_profiles} profile={language} provider={languageProvider} labels={languageProviders}
             presets={languagePresets} advanced={advancedLanguagePresets} choose={active_language => change({ ...draft, active_language })} add={addLanguage}/>
           <LanguageConnection config={language.config} change={config => changeLanguage({ ...language, config })}/>
-          <SecretInput field={languageKey} label="语言 API 密钥" disabled={!modelURL(language.config)} {...secrets}/>
+          <SecretInput field={languageKey} label={provider === 'zhipu_coding' ? 'Coding Plan 套餐 API 密钥' : '语言 API 密钥'} disabled={!modelURL(language.config)} {...secrets}/>
           <LanguageModelField key={languageCatalogContext(draft, language, catalogRevision)} profile={language} change={config => changeLanguage({ ...language, config })}
             issue={modelListIssue(language.config, draft.network, hasLanguageKey)} listModels={listModels}/>
           <ConfigStatus current={language} saved={savedLanguage}/>
-          <ProfileManager profiles={draft.language_profiles} profile={language} current={languageProvider(language.config)} labels={languageProviders}
+          <ProfileManager profiles={draft.language_profiles} profile={language} current={provider} labels={languageProviders}
             presets={languagePresets} advanced={advancedLanguagePresets} add={addLanguage} rename={name => changeLanguage({ ...language, name })} remove={() => {
               const profiles = draft.language_profiles.filter(profile => profile.id !== language.id);
               if (profiles.length) change({ ...draft, active_language: profiles.find(profile => profile.id === savedLanguage?.id)?.id ?? profiles[0].id, language_profiles: profiles });

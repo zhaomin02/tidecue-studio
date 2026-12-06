@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activity, effective, keyField, languageCatalogContext, modelListIssue, modelReady, modelURL, sameSecretScope, size, secretUpdates, testContext, testSecrets, unsaved, zhipuBase, zhipuCandidates } from '../src/logic.ts';
+import { activity, effective, keyField, languageCatalogContext, languageProvider, modelListIssue, modelReady, modelURL, sameSecretScope, size, secretUpdates, testContext, testSecrets, unsaved, zhipuBase, zhipuCandidates, zhipuCodingBase } from '../src/logic.ts';
 import { initialSettings } from '../src/types.ts';
 
 test('both provider panels initially follow the same Windows rule', () => {
@@ -95,7 +95,7 @@ test('discovery needs a usable connection but does not require a selected model'
 
 test('only the official Zhipu connection shows candidates and voice readiness requires an explicit model', () => {
   const zhipu = { protocol: 'chat_completions', connection: { format: 'zhipu', base_url: `${zhipuBase}/` }, model: '' };
-  assert.deepEqual(zhipuCandidates(zhipu), ['glm-5.3', 'glm-5.4']);
+  assert.deepEqual(zhipuCandidates(zhipu), ['glm-4.7-flash', 'glm-5.3', 'glm-5.4']);
   assert.deepEqual(zhipuCandidates({ ...zhipu, connection: { ...zhipu.connection, base_url: 'https://fixture.example/v1' } }), []);
   assert.deepEqual(zhipuCandidates({ ...zhipu, connection: { ...zhipu.connection, format: 'compatible' } }), []);
   const [profile] = initialSettings.voice_profiles;
@@ -104,6 +104,25 @@ test('only the official Zhipu connection shows candidates and voice readiness re
   assert.equal(modelReady(withVoice(''), 'voice', [key]), false);
   assert.equal(modelReady(withVoice('s2.1-pro'), 'voice', []), false);
   assert.equal(modelReady(withVoice('s2.1-pro'), 'voice', [key]), true);
+});
+
+test('Zhipu Coding Plan has separate candidates and does not inherit the standard API key', () => {
+  const [profile] = initialSettings.language_profiles;
+  const draft = (base_url, model = '') => ({
+    ...initialSettings,
+    language_profiles: [{ ...profile, config: { protocol: 'chat_completions', connection: { format: 'zhipu', base_url }, model } }],
+  });
+  const standard = draft(zhipuBase);
+  const coding = draft(`${zhipuCodingBase}/`);
+  const [{ config }] = coding.language_profiles;
+  const key = keyField('language', profile.id);
+  assert.equal(languageProvider(standard.language_profiles[0].config), 'zhipu');
+  assert.equal(languageProvider(config), 'zhipu_coding');
+  assert.deepEqual(zhipuCandidates(config), ['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
+  assert.equal(sameSecretScope(standard, coding, key), false);
+  assert.equal(modelReady(coding, 'language', [key]), false);
+  assert.equal(modelReady(draft(zhipuCodingBase, 'glm-5.4'), 'language', []), false);
+  assert.equal(modelReady(draft(zhipuCodingBase, 'glm-5.4'), 'language', [key]), true);
 });
 
 test('desk lamps report the local rehearsal, the simulation switch and model tests as what they are', () => {

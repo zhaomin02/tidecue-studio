@@ -396,6 +396,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zhipu_coding_uses_its_own_chat_endpoint_and_key_scope() {
+        let config = |base_url: &str| LanguageConfig::ChatCompletions {
+            connection: ChatConnection::Zhipu {
+                base_url: base_url.into(),
+            },
+            model: "glm-5.4".into(),
+        };
+        let coding = config("https://open.bigmodel.cn/api/coding/paas/v4/");
+        let standard = config("https://open.bigmodel.cn/api/paas/v4");
+        assert_eq!(
+            coding.endpoint().unwrap().as_str(),
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
+        );
+        assert!(coding.model_list_endpoint().is_err());
+        assert!(!coding.same_key_scope(&standard));
+    }
+
+    #[test]
     fn joins_protocol_paths_and_rejects_unsafe_bases() {
         assert_eq!(
             endpoint("https://gateway.example/tenant/v1///", "chat/completions")

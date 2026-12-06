@@ -54,12 +54,20 @@ export function testSecrets(edits: SecretEdits, network: Network, kind: ModelKin
 }
 
 export const languageProviders = {
-  deepseek: 'DeepSeek', zhipu: '智谱', compatible: 'OpenAI 兼容', openai: 'OpenAI Chat Completions',
+  deepseek: 'DeepSeek', zhipu: '智谱', zhipu_coding: '智谱 GLM Coding Plan', compatible: 'OpenAI 兼容', openai: 'OpenAI Chat Completions',
   responses: 'OpenAI Responses', anthropic_messages: 'Anthropic Messages',
 } as const;
 export const zhipuBase = 'https://open.bigmodel.cn/api/paas/v4';
+export const zhipuCodingBase = 'https://open.bigmodel.cn/api/coding/paas/v4';
+
+function zhipuAddress(config: LanguageConfig): string | undefined {
+  if (config.protocol === 'chat_completions' && config.connection.format === 'zhipu') {
+    return modelURL(config)?.href.replace(/\/+$/, '');
+  }
+}
 
 export function languageProvider(config: LanguageConfig): keyof typeof languageProviders {
+  if (zhipuAddress(config) === zhipuCodingBase) return 'zhipu_coding';
   return config.protocol === 'chat_completions' ? config.connection.format : config.protocol;
 }
 
@@ -76,8 +84,9 @@ export function languageCatalogContext(settings: Settings, profile: LanguageProf
 }
 
 export function zhipuCandidates(config: LanguageConfig): readonly string[] {
-  return languageProvider(config) === 'zhipu' && modelURL(config)?.href.replace(/\/+$/, '') === zhipuBase
-    ? ['glm-5.3', 'glm-5.4'] : [];
+  const address = zhipuAddress(config);
+  if (address === zhipuCodingBase) return ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'];
+  return address === zhipuBase ? ['glm-4.7-flash', 'glm-5.3', 'glm-5.4'] : [];
 }
 
 export function modelListIssue(config: LanguageConfig, network: Network, hasKey: boolean): string | undefined {

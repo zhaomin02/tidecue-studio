@@ -4,7 +4,7 @@
 
 一个重新实现的 Windows 本地主播工作台。潮汐提供角色、舞台、语音和操作界面；OBS 负责画面，抖音直播伴侣负责收音和真人开播/下播。没有第三方弹幕监听器、旧 WebUI 或 Python sidecar。
 
-**当前版本为 `0.1.3` Windows 桌面预览，不含授权抖音真实弹幕接入，不是正式实播版。** 语言和语音可分别配置与验证。模拟输入、模型测试、本机舞台和用户确认平台开播均是分开的状态。
+**当前版本为 `0.1.4` Windows 桌面预览，不含授权抖音真实弹幕接入，不是正式实播版。** 语言和语音可分别配置与验证。模拟输入、模型测试、本机舞台和用户确认平台开播均是分开的状态。
 
 桌面重构统一在 `tidecue-studio` 的 `main` 维护，无需另一个 `tidecue-studio-next` 开发目录。重构前的版本仍可从 `v1.0.0-rc.3` 查阅，首个重构预览见 `next-v0.1.0`。从 `0.1.2` 起，安装后的应用名称为「TideCue Studio」，快捷方式名称为「潮汐直播台」，仍可覆盖升级旧预览版。
 
@@ -25,7 +25,8 @@
 
 ## 模型配置与测试
 
-- **语言**：选择 DeepSeek、智谱或 OpenAI 兼容。DeepSeek 和支持 `/models` 的兼容服务可点「获取模型」，从返回的 ID 中手选语言模型；获取失败或模型没列出时可手填。智谱官方地址显示官方候选，不代表账号已开通；也可手填。Base URL 保留 `/v1` 等服务商前缀，不填 `/models`、`/messages`、`/chat/completions` 或 `/responses` 等接口路径。本机 Ollama 示例为 `http://127.0.0.1:11434/v1`。
+- **语言**：选择 DeepSeek、智谱、智谱 GLM Coding Plan 或 OpenAI 兼容。DeepSeek 和支持 `/models` 的兼容服务可点「获取模型」，从返回的 ID 中手选语言模型；获取失败或模型没列出时可手填。自填 Base URL 时保留 `/v1` 等服务商前缀，不填 `/models`、`/messages`、`/chat/completions` 或 `/responses` 等接口路径。本机 Ollama 示例为 `http://127.0.0.1:11434/v1`。
+- **智谱**：普通「智谱」使用标准 API 密钥，可选 `glm-4.7-flash` 等候选。「智谱 GLM Coding Plan」使用独立的套餐密钥与[专用地址](https://docs.bigmodel.cn/cn/coding-plan/tool/others)，不会回退到标准 API。可手选 `glm-5.4`、`glm-5.3`、`glm-5.3-flash`，也可手填 ID；候选不是账号授权列表。潮汐直播台不在智谱公布的适用工具列表中，请仅在获智谱授权时使用套餐配置；一般直播请使用标准 API。
 - **语音**：支持 Fish Audio S2.1 Pro、S2.1 Pro Free、S3 Pro，以及阿里云百炼北京业务空间的 CosyVoice V3 Flash、V3 Plus。填写该服务的密钥，再手选语音模型并填写有权使用的音色 ID。试听在所选 Windows 设备实际播放，须先停本机 OBS 舞台并关闭直播伴侣收音。
 - 「管理配置」可新增同服务商的独立配置，也保留 Anthropic Messages、OpenAI 官方 Chat Completions 和 Responses。语言仅支持单轮非流式文本；Responses 发送 `store: false`，不续接服务端会话。获取列表不保存设置或发送测试文本；测试使用当前编辑值，确认后才联网，可能计费。协议、目标地址、认证方式或百炼业务空间改变后，不沿用原密钥。主播人设由全部语言配置共用，播放设备由全部语音配置共用。
 
