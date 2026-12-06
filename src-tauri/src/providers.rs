@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    profiles::{AnthropicAuth, ChatConnection, LanguageConfig, VoiceConfig},
+    profiles::{AnthropicAuth, ChatConnection, LanguageConfig, VoiceConfig, valid_model_id},
     settings::Result,
 };
 
@@ -39,9 +41,15 @@ pub fn language_request(
                     body["store"] = json!(false);
                 }
                 ChatConnection::Compatible { .. } => body["max_tokens"] = json!(256),
-                ChatConnection::Deepseek => {
+                ChatConnection::Deepseek { .. } => {
                     body["max_tokens"] = json!(256);
                     body["thinking"] = json!({ "type": "disabled" });
+                }
+                ChatConnection::Zhipu { .. } => {
+                    body["max_tokens"] = json!(2048);
+                    if matches!(model.as_str(), "glm-5.3" | "glm-5.4") {
+                        body["reasoning_effort"] = json!("low");
+                    }
                 }
             }
             if let Some(key) = key {
@@ -82,6 +90,25 @@ pub fn language_request(
             })))
         }
     }
+}
+
+pub fn model_ids(bytes: &[u8], credentials: [Option<&str>; 2]) -> Result<Vec<String>> {
+    let invalid = "模型列表格式无法读取，可以手动填写模型 ID。";
+    let response: Value = serde_json::from_slice(bytes).map_err(|_| invalid)?;
+    if response.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(invalid.into());
+    }
+    let models = response["data"].as_array().ok_or(invalid)?;
+    Ok(models
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .filter(|id| {
+            valid_model_id(id) && !credentials.iter().flatten().any(|key| id.contains(*key))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
 }
 
 pub fn language_reply(config: &LanguageConfig, bytes: &[u8], key: Option<&str>) -> Result<String> {

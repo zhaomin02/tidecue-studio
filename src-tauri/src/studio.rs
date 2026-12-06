@@ -68,6 +68,56 @@ struct TestDraft {
     secrets: Vec<SecretUpdate>,
 }
 
+fn scoped_draft_secrets(
+    saved: &Settings,
+    credentials: &Secrets,
+    draft: &Settings,
+    service: network::Service,
+    key: &str,
+    updates: Vec<SecretUpdate>,
+) -> Result<Secrets> {
+    let (_, proxy_key) = network::effective(&draft.network, service);
+    if updates
+        .iter()
+        .any(|update| update.field != key && update.field != proxy_key)
+    {
+        return Err("请求只能使用当前配置档和所选代理的凭据。".into());
+    }
+    credentials.reconcile(saved, draft, updates)
+}
+
+#[derive(Deserialize)]
+struct LanguageModelListDraft {
+    profile: LanguageProfile,
+    network: Network,
+    secrets: Vec<SecretUpdate>,
+}
+
+impl LanguageModelListDraft {
+    fn prepare(self, saved: &Settings, credentials: &Secrets) -> Result<(Settings, Secrets)> {
+        let mut profile = self.profile;
+        match &mut profile.config {
+            crate::profiles::LanguageConfig::ChatCompletions { model, .. } => model.clear(),
+            _ => return Err("此服务未配置模型列表接口，请手动填写模型 ID。".into()),
+        }
+        profile.validate()?;
+        let key = profile.key_field();
+        let mut draft = saved.clone();
+        draft.network = self.network;
+        draft.active_language = profile.id.clone();
+        draft.language_profiles = vec![profile];
+        let credentials = scoped_draft_secrets(
+            saved,
+            credentials,
+            &draft,
+            network::Service::Language,
+            &key,
+            self.secrets,
+        )?;
+        Ok((draft, credentials))
+    }
+}
+
 impl TestDraft {
     fn prepare(
         self,
@@ -102,15 +152,8 @@ impl TestDraft {
             }
             _ => return Err("测试类型与配置档不匹配。".into()),
         };
-        let (_, proxy_key) = network::effective(&settings.network, service);
-        if self
-            .secrets
-            .iter()
-            .any(|update| update.field != key && update.field != proxy_key)
-        {
-            return Err("测试只能使用当前配置档和所选代理的凭据。".into());
-        }
-        let secrets = credentials.reconcile(saved, &settings, self.secrets)?;
+        let secrets =
+            scoped_draft_secrets(saved, credentials, &settings, service, &key, self.secrets)?;
         Ok((settings, secrets, self.request_id))
     }
 }
@@ -630,6 +673,16 @@ async fn audio_devices() -> Result<Vec<String>> {
 }
 
 #[tauri::command]
+async fn list_language_models(
+    studio: State<'_, Studio>,
+    draft: LanguageModelListDraft,
+) -> Result<Vec<String>> {
+    let (saved, credentials, _) = studio.saved()?;
+    let (settings, secrets) = draft.prepare(&saved, &credentials)?;
+    network::list_language_models(&settings, &secrets).await
+}
+
+#[tauri::command]
 async fn start_action(
     studio: State<'_, Studio>,
     action: Action,
@@ -886,6 +939,7 @@ pub fn run() {
             studio_snapshot,
             save_settings,
             audio_devices,
+            list_language_models,
             start_action,
             stop_action,
             prepare_stage,
@@ -910,8 +964,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{profiles::LanguageConfig, settings::ProxyRule};
-    use axum::{Json, Router, routing::post};
+    use crate::{
+        profiles::{ChatConnection, LanguageConfig},
+        settings::ProxyRule,
+    };
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, header},
+        routing::{get, post},
+    };
     use serde_json::{Value, json};
 
     #[test]
@@ -943,6 +1004,87 @@ mod tests {
         let result =
             interrupt::<()>(&cancel, async { panic!("cancelled request was started") }).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn catalog_uses_draft_credentials_and_does_not_change_saved_settings() {
+        let home = tempfile::tempdir().unwrap();
+        let studio = Studio::open(home.path().into()).unwrap();
+        let path = home.path().join("settings.json");
+        let original = std::fs::read(&path).unwrap();
+        let (saved, _, _) = studio.saved().unwrap();
+        let mut profile = saved.language().unwrap().clone();
+        let key = profile.key_field();
+        let credentials = Secrets::default()
+            .reconcile(
+                &saved,
+                &saved,
+                vec![SecretUpdate {
+                    field: key.clone(),
+                    value: Some("saved-key".into()),
+                }],
+            )
+            .unwrap();
+        let same = LanguageModelListDraft {
+            profile: profile.clone(),
+            network: saved.network.clone(),
+            secrets: vec![],
+        };
+        let (_, same_credentials) = same.prepare(&saved, &credentials).unwrap();
+        assert_eq!(same_credentials.get(&key), Some("saved-key"));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/tenant/v1", listener.local_addr().unwrap());
+        profile.config = LanguageConfig::ChatCompletions {
+            connection: ChatConnection::Deepseek { base_url },
+            model: String::new(),
+        };
+        let network = Network {
+            language: Some(ProxyRule::Direct),
+            ..saved.network.clone()
+        };
+        let draft = |secrets| LanguageModelListDraft {
+            profile: profile.clone(),
+            network: network.clone(),
+            secrets,
+        };
+        let (_, changed_credentials) = draft(vec![]).prepare(&saved, &credentials).unwrap();
+        assert!(changed_credentials.get(&key).is_none());
+        assert!(
+            draft(vec![SecretUpdate {
+                field: saved.voice().unwrap().key_field(),
+                value: Some("wrong-role-key".into()),
+            }])
+            .prepare(&saved, &credentials)
+            .is_err()
+        );
+
+        let server = tokio::spawn(async move {
+            let app = Router::new().route(
+                "/tenant/v1/models",
+                get(async |headers: HeaderMap| {
+                    assert_eq!(headers[header::AUTHORIZATION], "Bearer draft-key");
+                    Json(json!({"data": [{"id": "fixture-model"}]}))
+                }),
+            );
+            axum::serve(listener, app).await.unwrap();
+        });
+        let (settings, secrets) = draft(vec![SecretUpdate {
+            field: key.clone(),
+            value: Some("draft-key".into()),
+        }])
+        .prepare(&saved, &credentials)
+        .unwrap();
+        assert_eq!(
+            network::list_language_models(&settings, &secrets)
+                .await
+                .unwrap(),
+            ["fixture-model"]
+        );
+        assert_eq!(credentials.get(&key), Some("saved-key"));
+        assert_eq!(studio.saved().unwrap().0, saved);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        server.abort();
     }
 
     #[tokio::test]

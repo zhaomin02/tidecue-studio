@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { effective, keyField, modelReady, modelURL, sameSecretScope, size, secretUpdates, testContext, testSecrets, unsaved } from '../src/logic.ts';
+import { activity, effective, keyField, languageCatalogContext, modelListIssue, modelReady, modelURL, sameSecretScope, size, secretUpdates, testContext, testSecrets, unsaved, zhipuBase, zhipuCandidates } from '../src/logic.ts';
 import { initialSettings } from '../src/types.ts';
 
 test('both provider panels initially follow the same Windows rule', () => {
@@ -64,4 +64,55 @@ test('local HTTP models only appear configured under a direct rule', () => {
   for (const address of ['http://gateway.example/v1', 'http://127.0.0.1@remote.example', 'https://fixture.example/v1/responses', 'https://fixture.example/v1?token=sample']) {
     assert.equal(modelURL({ ...local, base_url: address }), undefined);
   }
+});
+
+test('the model list is scoped to the selected connection, effective proxy and credential revision', () => {
+  const [initialProfile] = initialSettings.language_profiles;
+  const context = (profile = initialProfile, network = initialSettings.network, revision = 0) =>
+    languageCatalogContext({ ...initialSettings, language_profiles: [profile], network }, profile, revision);
+  const original = context();
+  assert.equal(context({ ...initialProfile, config: { ...initialProfile.config, model: 'selected-manually' } }), original);
+  assert.equal(context(initialProfile, { ...initialSettings.network, voice: { mode: 'direct' } }), original);
+  assert.notEqual(context({ ...initialProfile, id: 'another-profile' }), original);
+  const moved = { ...initialProfile, config: { ...initialProfile.config, connection: { format: 'deepseek', base_url: 'https://another.example/v1' } } };
+  assert.notEqual(context(moved), original);
+  assert.equal(sameSecretScope(initialSettings, { ...initialSettings, language_profiles: [moved] }, keyField('language', moved.id)), false);
+  assert.notEqual(context(initialProfile, { ...initialSettings.network, language: { mode: 'direct' } }), original);
+  assert.notEqual(context(initialProfile, initialSettings.network, 1), original);
+});
+
+test('discovery needs a usable connection but does not require a selected model', () => {
+  const [{ config }] = initialSettings.language_profiles;
+  const network = initialSettings.network;
+  assert.equal(config.model, '');
+  assert.equal(modelListIssue(config, network, true), undefined);
+  assert.match(modelListIssue(config, network, false), /密钥/);
+  const local = { ...config, connection: { format: 'compatible', base_url: 'http://127.0.0.1:11434/tenant/v1' } };
+  assert.match(modelListIssue(local, network, false), /代理/);
+  assert.equal(modelListIssue(local, { ...network, language: { mode: 'direct' } }, false), undefined);
+  assert.match(modelListIssue({ ...config, connection: { ...config.connection, base_url: 'https://fixture.example/v1/models/' } }, network, true), /Base URL/);
+});
+
+test('only the official Zhipu connection shows candidates and voice readiness requires an explicit model', () => {
+  const zhipu = { protocol: 'chat_completions', connection: { format: 'zhipu', base_url: `${zhipuBase}/` }, model: '' };
+  assert.deepEqual(zhipuCandidates(zhipu), ['glm-5.3', 'glm-5.4']);
+  assert.deepEqual(zhipuCandidates({ ...zhipu, connection: { ...zhipu.connection, base_url: 'https://fixture.example/v1' } }), []);
+  assert.deepEqual(zhipuCandidates({ ...zhipu, connection: { ...zhipu.connection, format: 'compatible' } }), []);
+  const [profile] = initialSettings.voice_profiles;
+  const key = keyField('voice', profile.id);
+  const withVoice = model => ({ ...initialSettings, voice_profiles: [{ ...profile, config: { ...profile.config, voice_id: 'fixture-voice', model } }] });
+  assert.equal(modelReady(withVoice(''), 'voice', [key]), false);
+  assert.equal(modelReady(withVoice('s2.1-pro'), 'voice', []), false);
+  assert.equal(modelReady(withVoice('s2.1-pro'), 'voice', [key]), true);
+});
+
+test('desk lamps report the local rehearsal, the simulation switch and model tests as what they are', () => {
+  assert.deepEqual(activity(undefined, false, false), { rehearsal: 'none', simulate: 'idle', test: 'none' });
+  assert.deepEqual(activity('rehearsal', false, false), { rehearsal: 'run', simulate: 'idle', test: 'none' });
+  assert.deepEqual(activity(null, true, true), { rehearsal: 'done', simulate: 'paused', test: 'none' });
+  assert.deepEqual(activity('speak', false, true), { rehearsal: 'done', simulate: 'idle', test: 'none' });
+  assert.deepEqual(activity('language_test', false, true), { rehearsal: 'done', simulate: 'idle', test: 'language' });
+  assert.equal(activity('voice_test', false, true).test, 'voice');
+  assert.deepEqual(activity('pipeline_test', false, true), { rehearsal: 'done', simulate: 'run', test: 'pipeline' });
+  assert.deepEqual(activity('pipeline_test', true, true), { rehearsal: 'done', simulate: 'paused', test: 'pipeline' });
 });

@@ -1,26 +1,49 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { ArrowDown, ArrowLeft, ArrowRight, AudioLines, CircleHelp, Compass, Database, Headphones, LayoutDashboard, Layers3,
-  Monitor, Network, Pause, Play, Radio, Save, ShieldCheck, Square, Terminal, X } from 'lucide-react';
+import { ArrowRight, AudioLines, ChevronDown, CircleAlert, CircleCheck, CircleHelp, Database, Headphones, LayoutDashboard, Layers3, Lock, Monitor, Moon, Network,
+  Pause, Play, Radio, Save, ShieldCheck, Square, Sun, Terminal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import logo from '../branding/moon-tide.svg';
 import { version as previewVersion } from '../package.json';
-import { errorText, keyField, languageLabel, modelReady, modelURL, routeField, sameSecretScope, secretUpdates, testContext, testSecrets, unsaved } from './logic';
+import { activity, errorText, keyField, languageLabel, modelReady, modelURL, routeField, sameSecretScope, secretUpdates, testContext, testSecrets, unsaved } from './logic';
 import { ModelsPanel } from './models';
-import { AvatarPanel, Chip, NetworkPanel, Preview, SourceCard, StagePanel } from './panels';
+import { AvatarPanel, NetworkPanel, Preview, SourceCard, StagePanel, Tag } from './panels';
 import { initialSettings } from './types';
-import type { ModelDraft, ModelKind, SavedAction, SecretEdits, SecretField, Settings, Snapshot, TestDraft } from './types';
+import type { LanguageModelListDraft, LanguageProfile, ModelDraft, ModelKind, SavedAction, SceneSettings, SecretEdits, SecretField, Settings, Snapshot, TestDraft } from './types';
 
 const tabs = [
-  { id: 'desk', label: '工作台', en: 'CONTROL ROOM', icon: LayoutDashboard, title: '开始你的夜航', description: '先听见声音，再把画面交给 OBS。' },
-  { id: 'stage', label: '舞台', en: 'PROGRAM', icon: Layers3, title: '舞台与画面', description: '在潮汐调整舞台，用 OBS 接走同一份输出。' },
-  { id: 'models', label: '模型与声音', en: 'VOICE CAST', icon: AudioLines, title: '给主播一把声音', description: '保存多套配置，先试回复和声音，再选择启用哪一套。' },
-  { id: 'network', label: '模型网络', en: 'ROUTING', icon: Network, title: '互不干扰的网络', description: '一个默认代理，两种模型；需要时再各自覆盖。' },
-  { id: 'system', label: '系统', en: 'SYSTEM', icon: Database, title: '本机与诊断', description: '管理自己的备份，排查问题时只导出必要信息。' },
+  { id: 'desk', label: '工作台', icon: LayoutDashboard, title: '开始你的夜航', description: '先听见声音，再把画面交给 OBS。' },
+  { id: 'stage', label: '舞台', icon: Layers3, title: '舞台与画面', description: '在潮汐调整舞台，用 OBS 接走同一份输出。' },
+  { id: 'models', label: '模型与声音', icon: AudioLines, title: '模型与声音', description: '分别连接语言和语音服务，手动选好模型后保存。' },
+  { id: 'network', label: '模型网络', icon: Network, title: '互不干扰的网络', description: '一个默认代理，两种模型；需要时再各自覆盖。' },
+  { id: 'system', label: '系统', icon: Database, title: '本机与诊断', description: '管理自己的备份，排查问题时只导出必要信息。' },
 ] as const;
 
 type Tab = typeof tabs[number]['id'];
+export type Theme = 'light' | 'dark';
+const THEME_KEY = 'tidecue-studio.theme';
 type Confirmation = { title: string; text: string; button: string; accept: () => void };
 type TestMarker = { requestId: string; profileId: string; context: string; input: string; proxyField: SecretField; failure?: string };
+
+// 每盏灯的文字跟着本机事实走，不借用平台状态
+const lampText = {
+  rehearsal: { none: ['is-off', '未试播'], run: ['is-run', '试播中 · 本机'], done: ['is-done', '已完成'] },
+  simulate: { idle: ['is-off', '待机'], run: ['is-sim', '进行中 · 非真实弹幕'], paused: ['is-paused', '已暂停'] },
+  test: { none: ['is-off', '空闲'], language: ['is-sim', '语言测试中 · 可能计费'], voice: ['is-sim', '语音试听中 · 可能计费'], pipeline: ['is-sim', '模拟联调中 · 非真实弹幕'] },
+} as const;
+
+export function initialTheme(): Theme {
+  try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
+}
+
+function Lamp({ tone, name, children }: { tone: string; name: string; children: ReactNode }) {
+  return <div className={`lamp ${tone}`}><i className="lamp-light" aria-hidden="true"/><span className="lamp-name">{name}</span><span className="lamp-state">{children}</span></div>;
+}
+
+function ThemeSwitch({ theme, change }: { theme: Theme; change: (theme: Theme) => void }) {
+  const option = (value: Theme, label: string, icon: ReactNode) => <button type="button" className={`theme-btn${theme === value ? ' is-on' : ''}`} aria-pressed={theme === value} title={label} onClick={() => change(value)}>{icon}</button>;
+  return <div className="theme" role="group" aria-label="配色模式">{option('light', '浅色模式', <Sun className="i"/>)}{option('dark', '深色模式', <Moon className="i"/>)}</div>;
+}
 
 function Modal({ dialog, dismiss }: { dialog: Confirmation | null; dismiss: () => void }) {
   const reference = useRef<HTMLDialogElement>(null);
@@ -30,22 +53,27 @@ function Modal({ dialog, dismiss }: { dialog: Confirmation | null; dismiss: () =
     if (dialog && !node.open) node.showModal();
     if (!dialog && node.open) node.close();
   }, [dialog]);
-  return <dialog ref={reference} className="confirm-panel" onCancel={dismiss} aria-labelledby="confirm-title">
-    {dialog && <><div className="row between"><CircleHelp size={22}/><button type="button" className="icon-button" onClick={dismiss} aria-label="关闭确认"><X size={17}/></button></div>
-      <h2 id="confirm-title">{dialog.title}</h2><p>{dialog.text}</p>
-      <div className="modal-actions"><button type="button" className="button subtle" onClick={dismiss} autoFocus>取消</button><button type="button" className="button primary" onClick={() => { dismiss(); dialog.accept(); }}>{dialog.button}<ArrowRight size={15}/></button></div></>}
+  return <dialog ref={reference} className="dialog" onCancel={dismiss} aria-labelledby="dialog-title" aria-describedby="dialog-text">
+    {dialog && <><div className="dialog-head"><span className="dialog-icon" aria-hidden="true"><CircleHelp className="i"/></span><button type="button" className="btn btn-icon btn-sm" onClick={dismiss} aria-label="关闭确认"><X className="i i-sm"/></button></div>
+      <h2 id="dialog-title">{dialog.title}</h2><p id="dialog-text">{dialog.text}</p>
+      <div className="dialog-actions"><button type="button" className="btn btn-secondary" onClick={dismiss} autoFocus>取消</button><button type="button" className="btn btn-primary" onClick={() => { dismiss(); dialog.accept(); }}>{dialog.button}</button></div></>}
   </dialog>;
 }
 
 function RunLog({ snapshot }: { snapshot?: Snapshot }) {
-  return <details className="run-log panel"><summary><span><Terminal size={16}/> 运行记录</span><span className="mono">{snapshot?.log.length ?? 0} 条<ArrowDown size={14}/></span></summary><div className="log-items">
-    {snapshot?.log.length ? [...snapshot.log].reverse().map((event, index) => <div key={`${event.elapsed}-${index}`}><time>{new Date(event.elapsed * 1000).toLocaleTimeString('zh-CN', { hour12: false })}</time><i className={event.level}/><span>{event.message}</span></div>) : <p>尚无运行记录。</p>}
-  </div></details>;
+  const entries = snapshot?.log ?? [];
+  return <details className="panel runlog" onToggle={event => {
+    // 记录在页面最底部：展开时滚进视野，点开就能看见
+    if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }}><summary><span><Terminal className="i i-sm"/>运行记录</span><span className="readout"><span>{entries.length} 条</span><ChevronDown className="i i-sm"/></span></summary><ol className="log">
+    {entries.length ? [...entries].reverse().map((event, index) => <li key={`${event.elapsed}-${index}`}><time>{new Date(event.elapsed * 1000).toLocaleTimeString('zh-CN', { hour12: false })}</time><i className={event.level === 'error' ? 'err' : event.level} aria-hidden="true"/><span>{event.message}</span></li>) : <li className="empty">尚无运行记录。</li>}
+  </ol></details>;
 }
 
 export function App() {
   const native = isTauri();
   const [tab, setTab] = useState<Tab>('desk');
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [draft, setDraft] = useState<Settings>(initialSettings);
   const [secrets, setSecrets] = useState<SecretEdits>({});
@@ -55,10 +83,17 @@ export function App() {
   const [pending, setPending] = useState(false);
   const [text, setText] = useState('');
   const [markers, setMarkers] = useState<Partial<Record<ModelKind, TestMarker>>>({});
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const first = useRef(false);
   const busy = useRef(false);
   const observation = useRef(0);
-  const mainArea = useRef<HTMLDivElement>(null);
+  const mainArea = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    // 窗口标题栏保持浅色：窗口可见时切换系统标题栏的主题，实测会出现底色不变而文字变白的半截状态
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* 存储不可用时，配色只在本次运行内生效 */ }
+  }, [theme]);
 
   useEffect(() => {
     if (!native) return;
@@ -85,8 +120,7 @@ export function App() {
   }, [native]);
 
   const dirty = snapshot ? unsaved(snapshot.settings, draft, secrets) : false;
-  const index = tabs.findIndex(entry => entry.id === tab);
-  const entry = tabs[index];
+  const entry = tabs[tabs.findIndex(item => item.id === tab)];
   const ready = !!snapshot?.stage_url;
   const acting = !!snapshot?.active;
   const disabled = !snapshot || pending || acting || !!snapshot.recovery;
@@ -94,6 +128,16 @@ export function App() {
   const frame = snapshot?.frame ?? { scene: initialSettings.scene, subtitle: '', mouth: 0 };
   const voiceConfigured = !!snapshot && modelReady(snapshot.settings, 'voice', snapshot.secrets);
   const languageConfigured = !!snapshot && modelReady(snapshot.settings, 'language', snapshot.secrets);
+  const modelsReady = voiceConfigured && languageConfigured;
+  const lamps = activity(snapshot?.active, !!snapshot?.paused, !!snapshot?.demo_complete);
+  const rehearsal = lampText.rehearsal[lamps.rehearsal];
+  const simulate = lampText.simulate[lamps.simulate];
+  const test = lampText.test[lamps.test];
+  const status: [string, string] = acting ? ['sim', '操作进行中'] : ready ? ['good', '本机就绪'] : ['idle', '本地待命'];
+  const signal: [string, string] = snapshot?.active === 'speak' ? ['sim', '本机播报中'] : lamps.rehearsal === 'run' ? ['sim', '本机试播中'] : ready ? ['good', '本机 OBS 舞台'] : ['idle', '本地预监'];
+  const avatarName = (scene: SceneSettings) => scene.avatar ? snapshot?.avatars.characters.find(character => character.id === scene.avatar)?.name ?? '本机角色' : '月汐鳐';
+  const lead = (aside?: ReactNode) => <header className="lead"><div className="lead-text"><h1 className="lead-title">{entry.title}</h1><p className="lead-desc">{entry.description}</p></div>{aside}</header>;
+  const stopAction = <button type="button" className="btn btn-secondary btn-sm" disabled={pending || !!snapshot?.cancelling} onClick={() => void run('stop_action')}>{snapshot?.cancelling ? '正在停止…' : '停止当前操作'}</button>;
 
   function navigate(next: Tab) {
     setTab(next);
@@ -110,7 +154,7 @@ export function App() {
       const fresh = await invoke<Snapshot>('studio_snapshot');
       setSnapshot(fresh);
       if (command === 'save_settings' || command === 'restore_config') { setDraft(fresh.settings); setSecrets({}); }
-      if (command === 'restore_config') setMarkers({});
+      if (command === 'restore_config') { setMarkers({}); setCatalogRevision(revision => revision + 1); }
       if (command === 'export_diagnostics' && result === true) setNotice({ text: '已导出诊断，不包含原文、代理地址或凭据。' });
       if (command === 'import_avatar_file' && result === true) setNotice({ text: payload?.kind === 'core' ? 'Cubism Core 已载入。' : '已导入本机角色。选择角色可立即预监。' });
       if (command === 'remove_avatar') setNotice({ text: '已从本机角色库移除，原模型文件未改动。' });
@@ -132,6 +176,9 @@ export function App() {
   }
 
   function editSecret(field: SecretField, value: string | null | undefined) {
+    if (field === keyField('language', draft.active_language) || field === routeField(draft.network, 'language')) {
+      setCatalogRevision(revision => revision + 1);
+    }
     setSecrets(prior => {
       const next = { ...prior };
       if (value === undefined) delete next[field]; else next[field] = value;
@@ -145,6 +192,11 @@ export function App() {
       }
       return next;
     });
+  }
+
+  function listModels(profile: LanguageProfile) {
+    const payload: LanguageModelListDraft = { profile, network: draft.network, secrets: testSecrets(secrets, draft.network, 'language', profile.id) };
+    return invoke<string[]>('list_language_models', { draft: payload });
   }
 
   function changeDraft(next: Settings) {
@@ -216,71 +268,124 @@ export function App() {
   const save = () => void run('save_settings', { settings: draft, secrets: secretUpdates(secrets) });
   const secretProps = { edits: secrets, saved: snapshot?.secrets.filter(field => sameSecretScope(snapshot.settings, draft, field)) ?? [], edit: editSecret };
 
-  return <div className="shell">
-    <aside className="rail">
-      <div className="brand"><img src={logo} alt=""/><div><strong>潮汐直播台</strong><span>TIDECUE STUDIO</span></div></div>
-      <div className="nav-kicker mono">工作区 <b>／</b> DESK</div>
-      <nav aria-label="工作区">{tabs.map(({ id, label, en, icon: Icon }, tabIndex) => <button key={id} onClick={() => navigate(id)} aria-label={label} title={label} aria-current={tab === id ? 'page' : undefined} className={tab === id ? 'selected' : ''}>
-        <Icon size={19} strokeWidth={1.65}/><span>{label}<small>{en}</small></span><i className="mono">0{tabIndex + 1}</i></button>)}</nav>
-      <div className="rail-bottom"><div className="rail-orbit" aria-hidden="true"><i/><i/><span>✦</span></div><span className="mono">MOON TIDE / LOCAL</span><p>一切从这台电脑开始。</p></div>
-    </aside>
-    <div className="main-area" ref={mainArea}>
-      <header className="topline"><div className="row"><Compass size={17}/><span className="mono">STUDIO <b>／</b> {entry.en}</span></div><div className="row"><span className="mono build">PREVIEW {snapshot?.version ?? previewVersion}</span><Chip tone={ready ? 'good' : 'soft'}>{ready ? '本机舞台就绪' : acting ? '操作进行中' : '本地待命'}</Chip></div></header>
-      <main>
-        <div className="page-lead"><div><span className="eyebrow mono"><i/> {entry.label} <b>／</b> 0{index + 1}</span><h1>{entry.title}<em>.</em></h1><p>{entry.description}</p></div>
-          <div className="lead-actions">
-            {tab === 'desk' && !ready && (acting ? <button className="button subtle" disabled={!!snapshot?.cancelling} onClick={() => void run('stop_action')}><Square size={16}/>{snapshot?.cancelling ? '正在停止…' : '停止当前操作'}</button> : <button className="button primary" disabled={disabled || dirty} onClick={() => start('rehearsal')}><Play size={17}/>{snapshot?.demo_complete ? '再次试播' : '体验试播'}</button>)}
-            {tab === 'desk' && ready && <button className="button subtle" disabled={pending} onClick={stopStage}><Square size={16}/>停止本机舞台</button>}
-            {tab !== 'desk' && <button className="button subtle" onClick={() => navigate('desk')}><ArrowLeft size={16}/>回到工作台</button>}
-          </div></div>
-        {!native && <div className="notice">当前是界面预览。播放、联网和本机舞台需要从桌面程序启动。</div>}
-        {snapshot?.recovery && <div className="notice error" role="alert">{snapshot.recovery} <button className="button subtle compact" onClick={() => navigate('system')}>查看备份</button></div>}
-        {notice && <div className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}<button className="icon-button" onClick={() => setNotice(undefined)} aria-label="关闭提示"><X size={15}/></button></div>}
-        {dirty && <div className="draft-bar"><span><i className="signal"/>设置有未保存的修改</span><div className="row"><button className="button subtle compact" disabled={pending || acting} onClick={() => { if (snapshot) setDraft(snapshot.settings); setSecrets({}); setMarkers({}); }}>放弃</button><button className="button primary compact" onClick={save} disabled={!editable || acting}><Save size={15}/>保存设置</button></div></div>}
+  return <>
+    <div className="shell"><div className="app">
+      <aside className="side">
+        <div className="brand"><img className="brand-mark" src={logo} alt=""/><div className="brand-text"><span className="brand-name">潮汐直播台</span><span className="brand-sub">TideCue Studio</span></div></div>
+        <nav className="nav" aria-label="工作区">{tabs.map(({ id, label, icon: Icon }) => <button key={id} id={`tab-${id}`} type="button" onClick={() => navigate(id)} aria-current={tab === id ? 'page' : undefined} className={`nav-item${tab === id ? ' is-active' : ''}`}>
+          <Icon className="i"/><span className="nav-label">{label}</span></button>)}</nav>
+        <div className="side-foot"><span className="side-foot-title"><Lock className="i i-sm"/>离线优先</span><p>只监听 127.0.0.1；离线试播不需要账号与网络。</p></div>
+      </aside>
+      <div className="main">
+        <header className="topbar">
+          <span className="status" data-state={status[0]}><i aria-hidden="true"/><span>{status[1]}</span></span>
+          <div className="tools"><span className="version">预览版 {snapshot?.version ?? previewVersion}</span><ThemeSwitch theme={theme} change={setTheme}/></div>
+        </header>
+        <main className="content" ref={mainArea}><div className="content-inner">
+          {dirty && <div className="draft-sheet"><div className="draft-bar"><span className="draft-text"><CircleAlert className="i i-sm"/>设置有未保存的修改</span><div className="row">
+            <button type="button" className="btn btn-secondary btn-sm" disabled={pending || acting} onClick={() => { if (snapshot) setDraft(snapshot.settings); setSecrets({}); setMarkers({}); setCatalogRevision(revision => revision + 1); }}>放弃</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={!editable || acting}><Save className="i i-sm"/>保存设置</button></div></div></div>}
+          <div className="notices">
+            {!native && <div className="notice" role="status"><CircleAlert className="i"/><span>当前是界面预览。播放、联网和本机舞台需要从桌面程序启动。</span></div>}
+            {snapshot?.recovery && <div className="notice notice-error" role="alert"><CircleAlert className="i"/><span>{snapshot.recovery}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('system')}>查看备份</button></div>}
+            {notice && <div className={`notice notice-${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <CircleAlert className="i"/> : <CircleCheck className="i"/>}<span>{notice.text}</span>
+              <button type="button" className="btn btn-icon btn-sm" onClick={() => setNotice(undefined)} aria-label="关闭提示"><X className="i i-sm"/></button></div>}
+          </div>
 
-        {tab === 'desk' && <div className="page-stack">
-          <div className="work-grid"><Preview frame={frame} stage={ready} busy={acting && snapshot?.active !== 'language_test'} avatars={native && snapshot?.avatars?.core_ready}/>
-            <section className="panel checklist">
-              <div className="panel-heading"><div className="panel-label"><Radio size={16}/>开播检查</div><span className="mono micro">SIGNAL PATH</span></div>
-              <div className="check-details">
-                <div className="check-row"><span className="check-index mono">01</span><div><b>本机舞台</b><small>{ready ? '可以在 OBS 添加浏览器来源' : '先试播，再准备画面来源'}</small></div><Chip tone={ready ? 'good' : 'soft'}>{ready ? '已就绪' : '待准备'}</Chip></div>
-                <button className="check-row" onClick={() => navigate('models')}><span className="check-index mono">02</span><div><b>模型和声音</b><small>{voiceConfigured && languageConfigured ? '需要分别完成联网测试' : '使用你的模型 Key 和授权音色'}</small></div><Chip tone={voiceConfigured && languageConfigured ? 'good' : 'soft'}>{voiceConfigured && languageConfigured ? '已配置' : '待配置'}</Chip></button>
-                <div className="check-row"><span className="check-index mono">03</span><div><b>抖音真实弹幕</b><small>此预览版不接入真实消息</small></div><Chip tone="warn">待授权</Chip></div>
-                <div className="check-row"><span className="check-index mono">04</span><div><b>平台开播</b><small>由你在直播伴侣操作</small></div><Chip tone={snapshot?.confirmed ? 'good' : 'soft'}>{snapshot?.confirmed ? '人工确认' : '未确认'}</Chip></div>
-                {ready ? <><SourceCard snapshot={snapshot} onCopy={() => void copyAddress()}/><label className="toggle compact-toggle"><input type="checkbox" checked={!!snapshot?.confirmed} disabled={pending} onChange={event => void run('confirm_platform', { confirmed: event.target.checked })}/>我已在直播伴侣开播</label></> :
-                  <div className="check-next"><p>本机舞台只给 OBS 画面，不会接通真实弹幕或自动开播。</p><button className="button subtle wide" onClick={() => void run('prepare_stage')} disabled={disabled || dirty}><Monitor size={16}/>准备本机舞台<ArrowRight size={15}/></button></div>}
+          {tab === 'desk' && <section className="tab-panel" id="panel-desk" aria-labelledby="tab-desk">
+            {lead(<>
+              <div className="activity" role="group" aria-label="当前活动">
+                <Lamp tone={rehearsal[0]} name="离线试播">{rehearsal[1]}</Lamp>
+                <Lamp tone={simulate[0]} name="模拟互动">{simulate[1]}</Lamp>
+                <Lamp tone={test[0]} name="模型测试">{test[1]}</Lamp>
               </div>
-            </section></div>
-          <section className="panel control"><div className="row between"><div><div className="panel-label"><Headphones size={17}/>人工接管</div><p className="hint">保持工作台在手边。模拟互动不会触发真实弹幕状态。</p></div><button className="button subtle" disabled={!snapshot || pending} onClick={() => void run('set_pause', { paused: !snapshot?.paused })}>{snapshot?.paused ? <Play size={15}/> : <Pause size={15}/>} {snapshot?.paused ? '恢复模拟互动' : '暂停模拟互动'}</button></div>
-            <div className="input-row"><input aria-label="人工播报文字" maxLength={280} value={text} onChange={event => setText(event.target.value)} placeholder={ready ? '输入一句可以直播播报的文字…' : '准备本机舞台后可人工播报'}/>
-              <button className="button primary" disabled={disabled || !ready || !voiceConfigured || !text.trim()} onClick={() => start('speak', text)}>人工播报<ArrowRight size={16}/></button>
-              {acting && ready && <button className="icon-button" disabled={pending || !!snapshot?.cancelling} onClick={() => void run('stop_action')} aria-label="停止播报"><Square size={16}/></button>}</div>
-          </section>
-        </div>}
+              <div className="lead-actions">
+                {!ready && (acting ? <button type="button" className="btn btn-secondary" disabled={!!snapshot?.cancelling} onClick={() => void run('stop_action')}><Square className="i"/>{snapshot?.cancelling ? '正在停止…' : '停止当前操作'}</button>
+                  : <button type="button" className="btn btn-primary" disabled={disabled || dirty} onClick={() => start('rehearsal')}><Play className="i"/><span>{snapshot?.demo_complete ? '再次试播' : '体验试播'}</span></button>)}
+                {ready && <button type="button" className="btn btn-secondary" disabled={pending} onClick={stopStage}><Square className="i"/>停止本机舞台</button>}
+              </div>
+            </>)}
+            <div className="work-grid">
+              <Preview frame={frame} avatarName={avatarName(frame.scene)} avatars={native && snapshot?.avatars?.core_ready} goStage={() => navigate('stage')} footer={<>
+                <span className="signal" data-state={signal[0]}><i aria-hidden="true"/><span>{signal[1]}</span></span>
+                <span className="readout mono">{ready ? `127.0.0.1:${frame.scene.port}` : '仅本机预览'}</span></>}/>
+              <section className="panel chain" aria-labelledby="chain-title">
+                <header className="panel-head"><h2 className="panel-title" id="chain-title"><Radio className="i"/>开播检查</h2><span className="readout">已就绪 {(ready ? 1 : 0) + (modelsReady ? 1 : 0) + (snapshot?.confirmed ? 1 : 0)} / 4</span></header>
+                <ol className="steps">
+                  <li className={`step${ready ? ' is-done' : ''}`}>
+                    <span className="step-node" aria-hidden="true"><span>1</span></span>
+                    <div className="step-body"><b>本机舞台</b><small>{ready ? '可以在 OBS 添加浏览器来源' : '先试播，再准备画面来源'}</small></div>
+                    <Tag tone={ready ? 'good' : 'off'}>{ready ? '已就绪' : '待准备'}</Tag>
+                  </li>
+                  <li className={`step is-link${modelsReady ? ' is-done' : ''}`}>
+                    <span className="step-node" aria-hidden="true"><span>2</span></span>
+                    <div className="step-body"><b>模型和声音</b><small>{modelsReady ? '需要分别完成联网测试' : '使用你的模型 Key 和授权音色'}</small></div>
+                    <span className="step-end"><Tag tone={modelsReady ? 'good' : 'off'}>{modelsReady ? '已配置' : '待配置'}</Tag>{modelsReady && <ArrowRight className="i i-sm"/>}</span>
+                    <button className="step-hit" type="button" onClick={() => navigate('models')}><span className="sr-only">模型和声音：去配置</span></button>
+                  </li>
+                  <li className="step is-wait">
+                    <span className="step-node" aria-hidden="true"><span>3</span></span>
+                    <div className="step-body"><b>抖音真实弹幕</b><small>此预览版不接入真实消息</small></div>
+                    <Tag tone="warn">待授权</Tag>
+                  </li>
+                  <li className={`step${snapshot?.confirmed ? ' is-done' : ''}`}>
+                    <span className="step-node" aria-hidden="true"><span>4</span></span>
+                    <div className="step-body"><b>平台开播</b><small>由你在直播伴侣操作</small></div>
+                    <span className="step-end">{ready
+                      ? <label className="switch"><input type="checkbox" checked={!!snapshot?.confirmed} disabled={pending} onChange={event => void run('confirm_platform', { confirmed: event.target.checked })}/><span>{snapshot?.confirmed ? '已确认开播' : '我已在直播伴侣开播'}</span></label>
+                      : <Tag>未确认</Tag>}</span>
+                  </li>
+                </ol>
+                <div className="chain-extra">{ready ? <SourceCard snapshot={snapshot} onCopy={() => void copyAddress()}/>
+                  : <div className="prepare"><p className="hint">本机舞台只给 OBS 画面，不会接通真实弹幕或自动开播。</p><button type="button" className="btn btn-secondary btn-wide" onClick={() => void run('prepare_stage')} disabled={disabled || dirty}><Monitor className="i"/>准备本机舞台<ArrowRight className="i"/></button></div>}</div>
+              </section>
+            </div>
+            <section className="panel takeover" aria-labelledby="takeover-title">
+              <div className="takeover-head"><div><h2 className="panel-title" id="takeover-title"><Headphones className="i"/>人工接管</h2><p className="hint">保持工作台在手边。模拟互动不会触发真实弹幕状态。</p></div>
+                <button type="button" className="btn btn-secondary" disabled={!snapshot || pending} onClick={() => void run('set_pause', { paused: !snapshot?.paused })}>{snapshot?.paused ? <Play className="i i-sm"/> : <Pause className="i i-sm"/>}{snapshot?.paused ? '恢复模拟互动' : '暂停模拟互动'}</button></div>
+              <div className="speak"><input className="input" aria-label="人工播报文字" maxLength={280} value={text} onChange={event => setText(event.target.value)} placeholder={ready ? '输入一句可以直播播报的文字…' : '准备本机舞台后可人工播报'}/>
+                <button type="button" className="btn btn-primary" disabled={disabled || !ready || !voiceConfigured || !text.trim()} onClick={() => start('speak', text)}>人工播报<ArrowRight className="i i-sm"/></button>
+                {snapshot?.active === 'speak' && ready && <button type="button" className="btn btn-icon" disabled={pending || !!snapshot.cancelling} onClick={() => void run('stop_action')} aria-label="停止播报"><Square className="i"/></button>}</div>
+            </section>
+          </section>}
 
-        {tab === 'stage' && <div className="page-stack"><div className="work-grid"><Preview frame={{ scene: draft.scene, mouth: frame.mouth, subtitle: frame.subtitle }} stage={false} busy={false} avatars={native && snapshot?.avatars?.core_ready}/>
-          <div className="page-stack"><AvatarPanel snapshot={snapshot} selected={draft.scene.avatar} canSelect={editable && !acting} canManage={editable && !acting && !ready}
-            select={avatar => setDraft(prior => ({ ...prior, scene: { ...prior.scene, avatar } }))}
-            chooseFile={kind => void run('import_avatar_file', { kind })}
-            remove={(id, name) => setDialog({ title: `移除「${name}」？`, text: '仅删除潮汐角色库里的副本。最初导入的模型目录不会改动。', button: '移除角色', accept: () => void run('remove_avatar', { id }) })}/>
-            <StagePanel draft={draft.scene} change={scene => setDraft({ ...draft, scene })} snapshot={snapshot}/></div></div><section className="panel padded"><SourceCard snapshot={snapshot} onCopy={() => void copyAddress()}/></section></div>}
-        {tab === 'models' && <ModelsPanel draft={draft} change={changeDraft} snapshot={snapshot} devices={devices} refresh={() => void refreshDevices()} test={testModel} result={testResult}
-          stop={() => void run('stop_action')} disabled={disabled} pipeline={input => start('pipeline_test', input)} pipelineReady={voiceConfigured && languageConfigured} {...secretProps}/>}
-        {tab === 'network' && <NetworkPanel network={draft.network} change={network => changeDraft({ ...draft, network })} {...secretProps}/>}
-        {tab === 'system' && <div className="split-panel system-grid">
-          <section className="panel settings-panel"><div className="panel-label"><Database size={17}/>本机设置</div><p className="hint">安装版和免安装版使用同一份 Next 数据。不读取旧项目；凭据由当前 Windows 用户加密。</p>
-            <div className="button-row"><button className="button subtle" onClick={() => void run('backup_config')} disabled={!editable}>备份配置</button><button className="button subtle" disabled={!snapshot?.backup || acting || ready || pending} onClick={() => setDialog({ title: '恢复本机备份？', text: '恢复会替换当前已保存的设置和 Windows 凭据。不会影响 OBS 或旧项目。', button: '恢复备份', accept: () => void run('restore_config') })}>恢复备份</button></div>
-          </section>
-          <section className="panel settings-panel"><div className="panel-label"><ShieldCheck size={17}/>诊断与发行</div><p className="hint">诊断只包含版本、状态、代理模式和事件级别，不含消息原文或凭据。本预览版未接入真实弹幕。</p><button className="button subtle" disabled={!snapshot || pending} onClick={() => void run('export_diagnostics')}>导出脱敏诊断</button></section>
-        </div>}
-        {snapshot?.note && <p className="session-note" role="status"><i className="signal"/>{snapshot.note}
-          {acting && tab !== 'desk' && <button className="button subtle compact" disabled={pending || snapshot.cancelling} onClick={() => void run('stop_action')}>{snapshot.cancelling ? '正在停止…' : '停止当前操作'}</button>}
-          {snapshot.paused && tab === 'models' && <button className="button subtle compact" disabled={pending} onClick={() => void run('set_pause', { paused: false })}>恢复模拟互动</button>}
-        </p>}
-        <RunLog snapshot={snapshot}/>
-        <footer className="work-footer"><span className="mono">TIDECUE / LOCAL BROADCAST DESK</span><span>舞台、模型、弹幕各自就绪才算接通</span></footer>
-      </main>
-    </div>
+          {tab === 'stage' && <section className="tab-panel" id="panel-stage" aria-labelledby="tab-stage">
+            {lead()}
+            <div className="work-grid">
+              <Preview frame={{ scene: draft.scene, mouth: frame.mouth, subtitle: frame.subtitle }} avatarName={avatarName(draft.scene)} avatars={native && snapshot?.avatars?.core_ready} goStage={() => undefined}/>
+              <div className="stack"><AvatarPanel snapshot={snapshot} selected={draft.scene.avatar} canSelect={editable && !acting} canManage={editable && !acting && !ready}
+                select={avatar => setDraft(prior => ({ ...prior, scene: { ...prior.scene, avatar } }))}
+                chooseFile={kind => void run('import_avatar_file', { kind })}
+                remove={(id, name) => setDialog({ title: `移除「${name}」？`, text: '仅删除潮汐角色库里的副本。最初导入的模型目录不会改动。', button: '移除角色', accept: () => void run('remove_avatar', { id }) })}/>
+                <StagePanel draft={draft.scene} change={scene => setDraft({ ...draft, scene })} snapshot={snapshot}/></div></div>
+            <section className="panel card" aria-labelledby="source-title"><SourceCard snapshot={snapshot} variant="stage" onCopy={() => void copyAddress()}/>
+              {!ready && <p className="hint">本机舞台尚未启动。回到工作台准备后，这里会生成 OBS 来源地址。</p>}</section>
+          </section>}
+          {tab === 'models' && <section className="tab-panel" id="panel-models" aria-labelledby="tab-models">{lead()}
+            <ModelsPanel draft={draft} change={changeDraft} snapshot={snapshot} devices={devices} refresh={() => void refreshDevices()} test={testModel} result={testResult}
+              listModels={listModels} catalogRevision={catalogRevision} stop={() => void run('stop_action')} disabled={disabled}
+              pipeline={input => start('pipeline_test', input)} pipelineReady={modelsReady} {...secretProps}/></section>}
+          {tab === 'network' && <section className="tab-panel" id="panel-network" aria-labelledby="tab-network">{lead()}
+            <NetworkPanel network={draft.network} change={network => changeDraft({ ...draft, network })} {...secretProps}/></section>}
+          {tab === 'system' && <section className="tab-panel" id="panel-system" aria-labelledby="tab-system">{lead()}
+            <div className="split">
+              <section className="panel card" aria-labelledby="local-title"><h2 className="panel-title" id="local-title"><Database className="i"/>本机设置</h2>
+                <p className="hint">安装版和免安装版使用同一份 Next 数据。不读取旧项目；凭据由当前 Windows 用户加密。</p>
+                <div className="row"><button type="button" className="btn btn-secondary" onClick={() => void run('backup_config')} disabled={!editable}><Save className="i i-sm"/>备份配置</button>
+                  <button type="button" className="btn btn-secondary" disabled={!snapshot?.backup || acting || ready || pending} onClick={() => setDialog({ title: '恢复本机备份？', text: '恢复会替换当前已保存的设置和 Windows 凭据。不会影响 OBS 或旧项目。', button: '恢复备份', accept: () => void run('restore_config') })}>恢复备份</button></div></section>
+              <section className="panel card" aria-labelledby="diag-title"><h2 className="panel-title" id="diag-title"><ShieldCheck className="i"/>诊断与发行</h2>
+                <p className="hint">诊断只包含版本、状态、代理模式和事件级别，不含消息原文或凭据。本预览版未接入真实弹幕。</p>
+                <div className="row"><button type="button" className="btn btn-secondary" disabled={!snapshot || pending} onClick={() => void run('export_diagnostics')}>导出脱敏诊断</button></div></section>
+            </div></section>}
+          {snapshot?.note && <p className="session-note" role="status"><span className="signal" aria-hidden="true"><i/></span>{snapshot.note}
+            {acting && tab !== 'desk' && stopAction}
+            {snapshot.paused && tab === 'models' && <button type="button" className="btn btn-secondary btn-sm" disabled={pending} onClick={() => void run('set_pause', { paused: false })}>恢复模拟互动</button>}
+          </p>}
+          <RunLog snapshot={snapshot}/>
+          <footer className="foot"><span>舞台、模型、弹幕各自就绪才算接通</span></footer>
+        </div></main>
+      </div>
+    </div></div>
     <Modal dialog={dialog} dismiss={() => setDialog(null)}/>
-  </div>;
+  </>;
 }

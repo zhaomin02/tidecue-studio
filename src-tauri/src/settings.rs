@@ -10,12 +10,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::profiles::{DEFAULT_LANGUAGE, DEFAULT_VOICE, LanguageProfile, VoiceProfile};
+use crate::profiles::{
+    DEEPSEEK_URL, DEFAULT_LANGUAGE, DEFAULT_VOICE, LanguageProfile, VoiceProfile,
+};
 
 pub type Result<Value> = std::result::Result<Value, String>;
 
-const CONFIG_SCHEMA: u32 = 2;
+const CONFIG_SCHEMA: u32 = 3;
 const PRE_PROFILE_BACKUP: &str = "pre-model-profiles.json";
+const PRE_PROVIDER_BACKUP: &str = "pre-provider-models.json";
 pub const DEFAULT_PROXY: &str = "default_proxy";
 pub const LANGUAGE_PROXY: &str = "language_proxy";
 pub const VOICE_PROXY: &str = "voice_proxy";
@@ -97,10 +100,10 @@ impl Default for Settings {
         Self {
             scene: Scene::default(),
             network: Network::default(),
-            language_profiles: vec![LanguageProfile::deepseek("deepseek-flash".into())],
+            language_profiles: vec![LanguageProfile::deepseek(String::new())],
             active_language: DEFAULT_LANGUAGE.into(),
             persona: "你是夜航电台的主播。用自然、简短的中文回复，最多两句话。".into(),
-            voice_profiles: vec![VoiceProfile::fish("s2.1-pro".into(), String::new())],
+            voice_profiles: vec![VoiceProfile::fish(String::new(), String::new())],
             active_voice: DEFAULT_VOICE.into(),
             output_device: String::new(),
         }
@@ -194,7 +197,8 @@ impl Settings {
 
     fn accepts_secret(&self, field: &str) -> bool {
         if let Some(id) = field.strip_prefix("language:") {
-            self.find_language(id).is_some()
+            self.find_language(id)
+                .is_some_and(|profile| profile.config.endpoint().is_ok())
         } else if let Some(id) = field.strip_prefix("voice:") {
             self.find_voice(id).is_some()
         } else {
@@ -362,17 +366,22 @@ impl LegacySettings {
     }
 }
 
+struct LegacyFile {
+    bytes: Vec<u8>,
+    backup_name: &'static str,
+}
+
 struct Loaded {
     file: FileData,
     secrets: Secrets,
-    legacy: Option<Vec<u8>>,
+    legacy: Option<LegacyFile>,
 }
 
 pub struct Store {
     directory: PathBuf,
     file: FileData,
     secrets: Secrets,
-    legacy: Option<Vec<u8>>,
+    legacy: Option<LegacyFile>,
     pub recovery: Option<String>,
 }
 
@@ -444,6 +453,32 @@ impl Store {
                 let secrets = Secrets::read(&file.vault)?;
                 (file, secrets, None)
             }
+            2 => {
+                let mut original: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|_| corrupt)?;
+                let profiles = original["settings"]["language_profiles"]
+                    .as_array_mut()
+                    .ok_or(corrupt)?;
+                for profile in profiles {
+                    let config = &mut profile["config"];
+                    if config["protocol"] == "chat_completions"
+                        && config["connection"]["format"] == "deepseek"
+                    {
+                        config["connection"]["base_url"] = DEEPSEEK_URL.into();
+                    }
+                }
+                let mut file: FileData = serde_json::from_value(original).map_err(|_| corrupt)?;
+                let secrets = Secrets::read(&file.vault)?;
+                file.schema = CONFIG_SCHEMA;
+                (
+                    file,
+                    secrets,
+                    Some(LegacyFile {
+                        bytes,
+                        backup_name: PRE_PROVIDER_BACKUP,
+                    }),
+                )
+            }
             1 => {
                 let old: FileData<LegacySettings> =
                     serde_json::from_slice(&bytes).map_err(|_| corrupt)?;
@@ -465,7 +500,10 @@ impl Store {
                         vault: String::new(),
                     },
                     secrets,
-                    Some(bytes),
+                    Some(LegacyFile {
+                        bytes,
+                        backup_name: PRE_PROFILE_BACKUP,
+                    }),
                 )
             }
             _ => return Err("配置版本不兼容，未覆盖原文件。".into()),
@@ -512,16 +550,16 @@ impl Store {
     fn write_current_to(&self, filename: &str) -> Result<()> {
         let path = self.directory.join(filename);
         match &self.legacy {
-            Some(original) => Self::write_bytes(&path, original),
+            Some(original) => Self::write_bytes(&path, &original.bytes),
             None => Self::write(&path, &self.file),
         }
     }
 
     fn before_replacement(&self) -> Result<()> {
         if let Some(original) = &self.legacy {
-            let path = self.directory.join(PRE_PROFILE_BACKUP);
+            let path = self.directory.join(original.backup_name);
             if !path.is_file() {
-                Self::write_bytes(&path, original)?;
+                Self::write_bytes(&path, &original.bytes)?;
             }
         }
         self.write_current_to("previous.json")
@@ -580,7 +618,7 @@ impl Store {
         }
         let current = self.directory.join("settings.json");
         match &legacy {
-            Some(original) => Self::write_bytes(&current, original)?,
+            Some(original) => Self::write_bytes(&current, &original.bytes)?,
             None => Self::write(&current, &file)?,
         }
         self.file = file;
@@ -771,6 +809,65 @@ mod tests {
         settings.language_profiles.remove(0);
         store.save(settings, vec![]).unwrap();
         assert!(store.secrets().fields().is_empty());
+    }
+
+    #[test]
+    fn migrates_v2_profiles_without_changing_choices_or_rebinding_credentials() {
+        let folder = tempfile::tempdir().unwrap();
+        let current = folder.path().join("settings.json");
+        let mut old = Store::initial();
+        old.schema = 2;
+        old.settings.language_profiles[0] = LanguageProfile::deepseek("deepseek-v4-pro".into());
+        old.settings.voice_profiles[0] = VoiceProfile::fish("s3-pro".into(), "saved-voice".into());
+        let language_key = old.settings.language().unwrap().key_field();
+        let voice_key = old.settings.voice().unwrap().key_field();
+        old.vault = Secrets(BTreeMap::from([
+            (language_key.clone(), "fixture-language".into()),
+            (voice_key.clone(), "fixture-voice".into()),
+        ]))
+        .seal()
+        .unwrap();
+        let mut v2 = serde_json::to_value(&old).unwrap();
+        let connection = &mut v2["settings"]["language_profiles"][0]["config"]["connection"];
+        connection.as_object_mut().unwrap().remove("base_url");
+        let original = serde_json::to_vec_pretty(&v2).unwrap();
+        fs::write(&current, &original).unwrap();
+
+        let mut store = Store::open(folder.path().into()).unwrap();
+        assert!(store.recovery.is_none());
+        assert_eq!(store.settings(), &old.settings);
+        assert_eq!(store.secrets().get(&language_key), Some("fixture-language"));
+        assert_eq!(fs::read(&current).unwrap(), original);
+        store.backup().unwrap();
+        store.save(store.settings().clone(), vec![]).unwrap();
+        assert_eq!(
+            fs::read(folder.path().join(PRE_PROVIDER_BACKUP)).unwrap(),
+            original
+        );
+        assert_eq!(store.secrets().get(&voice_key), Some("fixture-voice"));
+        let migrated: FileData = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+        assert_eq!(migrated.schema, CONFIG_SCHEMA);
+        assert_eq!(migrated.settings, old.settings);
+        assert_eq!(migrated.stage_token, old.stage_token);
+        store.restore().unwrap();
+        assert_eq!(fs::read(&current).unwrap(), original);
+        assert_eq!(store.secrets().get(&language_key), Some("fixture-language"));
+
+        v2["settings"]["language_profiles"][0]["config"]["connection"]["base_url"] =
+            "https://fixture.example/v1".into();
+        fs::write(&current, serde_json::to_vec(&v2).unwrap()).unwrap();
+        let store = Store::open(folder.path().into()).unwrap();
+        assert_eq!(
+            store
+                .settings()
+                .language()
+                .unwrap()
+                .config
+                .endpoint()
+                .unwrap()
+                .host_str(),
+            Some("api.deepseek.com")
+        );
     }
 
     #[test]

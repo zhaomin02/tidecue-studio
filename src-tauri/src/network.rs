@@ -4,7 +4,7 @@ use reqwest::{Client, Response, redirect::Policy};
 use url::{Host, Url};
 
 use crate::{
-    profiles::{VoiceConfig, is_loopback},
+    profiles::{LanguageProfile, VoiceConfig, is_loopback},
     providers::{self, CosyStream, MAX_AUDIO_BYTES},
     settings::{
         DEFAULT_PROXY, LANGUAGE_PROXY, Network, ProxyRule, Result, Secrets, Settings, VOICE_PROXY,
@@ -412,12 +412,22 @@ pub fn language_target<'scope>(
         return Err("请填写当前语言配置档的模型 ID。".into());
     }
     let target = profile.config.endpoint()?;
-    validate_route(&target, effective(&settings.network, Service::Language).0)?;
+    let key = language_key(&settings.network, secrets, profile, &target)?;
+    Ok((target, key))
+}
+
+fn language_key<'scope>(
+    network: &Network,
+    secrets: &'scope Secrets,
+    profile: &LanguageProfile,
+    target: &Url,
+) -> Result<Option<&'scope str>> {
+    validate_route(target, effective(network, Service::Language).0)?;
     let key = secrets.get(&profile.key_field());
-    if key.is_none() && !is_loopback(&target) {
+    if key.is_none() && !is_loopback(target) {
         return Err("请填写当前语言配置档的 API 密钥。".into());
     }
-    Ok((target, key))
+    Ok(key)
 }
 
 pub fn voice_target<'scope>(
@@ -426,6 +436,9 @@ pub fn voice_target<'scope>(
 ) -> Result<(Url, &'scope str)> {
     let profile = settings.voice()?;
     settings.validate_device()?;
+    if profile.config.model().is_empty() {
+        return Err("请先选择语音模型。".into());
+    }
     let target = profile.config.endpoint()?;
     validate_route(&target, effective(&settings.network, Service::Voice).0)?;
     if profile.config.voice_id().is_empty() {
@@ -435,6 +448,29 @@ pub fn voice_target<'scope>(
         .get(&profile.key_field())
         .ok_or("请填写当前语音配置档的 API 密钥。")?;
     Ok((target, key))
+}
+
+pub async fn list_language_models(settings: &Settings, secrets: &Secrets) -> Result<Vec<String>> {
+    let service = Service::Language;
+    let profile = settings.language()?;
+    let target = profile.config.model_list_endpoint()?;
+    let key = language_key(&settings.network, secrets, profile, &target)?;
+    let (client, proxied) = client(&settings.network, secrets, service, &target).await?;
+    let request = client.get(target).header("Accept", "application/json");
+    let request = match key {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    };
+    let response = request
+        .send()
+        .await
+        .map_err(|error| transport_error(error, service, proxied))?;
+    if matches!(response.status().as_u16(), 404 | 405 | 501) {
+        return Err("服务未提供模型列表，请检查 Base URL 或手动填写模型 ID。".into());
+    }
+    let bytes = response_bytes(response, 2 * 1024 * 1024, service, proxied).await?;
+    let (_, proxy_field) = effective(&settings.network, service);
+    providers::model_ids(&bytes, [key, secrets.get(proxy_field)])
 }
 
 pub async fn reply(settings: &Settings, secrets: &Secrets, text: &str) -> Result<String> {
@@ -503,7 +539,13 @@ mod tests {
         AnthropicAuth, AnthropicVersion, ChatConnection, FISH_URL, LanguageConfig,
     };
     use crate::settings::SecretUpdate;
-    use axum::{Json, Router, extract::OriginalUri, http::HeaderMap, routing::post};
+    use axum::{
+        Json, Router,
+        body::Bytes,
+        extract::OriginalUri,
+        http::{HeaderMap, StatusCode, header},
+        routing::{get, post},
+    };
     use serde_json::{Value, json};
     const LANGUAGE_URL: &str = "https://api.deepseek.com/chat/completions";
     use tokio::{
@@ -529,6 +571,11 @@ mod tests {
                         assert_eq!(payload["messages"][0]["role"], "system");
                         assert_eq!(payload["max_tokens"], 256);
                         assert!(payload.get("max_completion_tokens").is_none());
+                    } else if payload["model"] == "glm-5.3" {
+                        assert_eq!(headers["authorization"], "Bearer fixture-key");
+                        assert_eq!(payload["messages"][0]["role"], "system");
+                        assert_eq!(payload["reasoning_effort"], "low");
+                        assert!(payload.get("thinking").is_none());
                     } else {
                         assert_eq!(headers["authorization"], "Bearer fixture-key");
                         assert_eq!(payload["messages"][0]["role"], "developer");
@@ -590,6 +637,16 @@ mod tests {
                 "Chat 回复",
             ),
             (
+                LanguageConfig::ChatCompletions {
+                    connection: ChatConnection::Zhipu {
+                        base_url: base_url.clone(),
+                    },
+                    model: "glm-5.3".into(),
+                },
+                true,
+                "Chat 回复",
+            ),
+            (
                 LanguageConfig::Responses {
                     base_url: base_url.clone(),
                     model: "fixture-responses".into(),
@@ -641,6 +698,121 @@ mod tests {
                 expected
             );
         }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn discovers_models_with_get_and_reports_service_errors_without_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new()
+            .route(
+                "/tenant/v1/models",
+                get(async |headers: HeaderMap, body: Bytes| {
+                    assert_eq!(headers[header::AUTHORIZATION], "Bearer discovery-key");
+                    assert_eq!(headers[header::ACCEPT], "application/json");
+                    assert!(body.is_empty());
+                    Json(json!({"data": [
+                        {"id": "test/zeta"}, {"id": "test/alpha"}, {"id": "test/zeta"},
+                        {"id": "test with spaces"}, {"id": 12}, {"id": "echo-discovery-key"}
+                    ]}))
+                }),
+            )
+            .route(
+                "/denied/models",
+                get(async || (StatusCode::UNAUTHORIZED, "discovery-key")),
+            )
+            .route(
+                "/redirect/models",
+                get(async || (StatusCode::FOUND, [(header::LOCATION, "/tenant/v1/models")])),
+            )
+            .route("/empty/models", get(async || Json(json!({"data": []}))))
+            .route("/invalid/models", get(async || "not a list"))
+            .route(
+                "/limited/models",
+                get(async || {
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        [(header::RETRY_AFTER, "0")],
+                        "try again",
+                    )
+                }),
+            )
+            .route(
+                "/local/models",
+                get(async |headers: HeaderMap| {
+                    assert!(!headers.contains_key(header::AUTHORIZATION));
+                    Json(json!({"data": [{"id": "local-model"}]}))
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut settings = Settings::default();
+        let mut profile = settings.language().unwrap().clone();
+        let set_path = |profile: &mut LanguageProfile, path: &str| {
+            profile.config = LanguageConfig::ChatCompletions {
+                connection: ChatConnection::Compatible {
+                    base_url: format!("{origin}/{path}/"),
+                },
+                model: String::new(),
+            };
+        };
+        set_path(&mut profile, "tenant/v1");
+        settings.language_profiles = vec![profile.clone()];
+        assert!(
+            list_language_models(&settings, &Secrets::default())
+                .await
+                .unwrap_err()
+                .contains("不加应用代理")
+        );
+        settings.network.language = Some(ProxyRule::Direct);
+        let credentials = Secrets::default()
+            .reconcile(
+                &settings,
+                &settings,
+                vec![SecretUpdate {
+                    field: profile.key_field(),
+                    value: Some("discovery-key".into()),
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            list_language_models(&settings, &credentials).await.unwrap(),
+            ["test/alpha", "test/zeta"]
+        );
+        assert!(settings.language().unwrap().config.model().is_empty());
+        for (path, message) in [
+            ("denied", "凭据无效"),
+            ("absent", "未提供模型列表"),
+            ("redirect", "HTTP 302"),
+            ("invalid", "列表格式"),
+            ("limited", "手动重试"),
+        ] {
+            set_path(&mut profile, path);
+            settings.language_profiles[0] = profile.clone();
+            let error = list_language_models(&settings, &Secrets::default())
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains(message) && !error.contains("discovery-key"),
+                "{error}"
+            );
+        }
+        set_path(&mut profile, "empty");
+        settings.language_profiles[0] = profile.clone();
+        assert!(
+            list_language_models(&settings, &Secrets::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        set_path(&mut profile, "local");
+        settings.language_profiles[0] = profile;
+        assert_eq!(
+            list_language_models(&settings, &Secrets::default())
+                .await
+                .unwrap(),
+            ["local-model"]
+        );
         server.abort();
     }
 

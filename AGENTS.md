@@ -2,9 +2,10 @@
 
 ## 仓库与范围
 
-- 只维护 [Wangzhaomin123/tidecue-studio](https://github.com/Wangzhaomin123/tidecue-studio)。本机从 `C:\Code-Project\Git-Project\tidecue-studio` 工作；如果会话打开的是旧仓库，先核对 `git rev-parse --show-toplevel`、`git remote -v` 和 `git status --short`。
+- 只维护 [zhaomin02/tidecue-studio](https://github.com/zhaomin02/tidecue-studio)。本机从 `C:\Code-Project\Git-Project\tidecue-studio` 工作；如果会话打开的是旧仓库，先核对 `git rev-parse --show-toplevel`、`git remote -v` 和 `git status --short`。
 - `dafeiyu-ai-vtuber` 只读参考，不改动、不向其推送；不重建独立的 `tidecue-studio-next`。保留工作区中与任务无关的改动。
 - 以当前 Tauri 2 + Rust + React/TypeScript/Vite 的独立实现为准。早期复用旧引擎的方案已废弃：不恢复旧 WebUI、Python sidecar、旧配置迁移或外置弹幕监听器。旧项目只用于理解需求和方案取舍。
+- 本仓库的 Git 提交标题和正文（如有）使用中文；代码标识、文件名和专有名词可保留原文。
 
 ## 产品与品牌
 

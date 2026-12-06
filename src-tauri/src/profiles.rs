@@ -39,9 +39,21 @@ impl<Config> Profile<Config> {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "format", rename_all = "snake_case")]
 pub enum ChatConnection {
-    Deepseek,
+    Deepseek { base_url: String },
+    Zhipu { base_url: String },
     Openai { base_url: String },
     Compatible { base_url: String },
+}
+
+impl ChatConnection {
+    fn base_url(&self) -> &str {
+        match self {
+            Self::Deepseek { base_url }
+            | Self::Zhipu { base_url }
+            | Self::Openai { base_url }
+            | Self::Compatible { base_url } => base_url,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -90,18 +102,34 @@ pub enum LanguageConfig {
 impl LanguageConfig {
     pub fn endpoint(&self) -> Result<Url> {
         let (base, path) = match self {
-            Self::ChatCompletions { connection, .. } => (
-                match connection {
-                    ChatConnection::Deepseek => DEEPSEEK_URL,
-                    ChatConnection::Openai { base_url }
-                    | ChatConnection::Compatible { base_url } => base_url,
-                },
-                "chat/completions",
-            ),
+            Self::ChatCompletions { connection, .. } => (connection.base_url(), "chat/completions"),
             Self::Responses { base_url, .. } => (base_url.as_str(), "responses"),
             Self::AnthropicMessages { base_url, .. } => (base_url.as_str(), "messages"),
         };
         endpoint(base, path)
+    }
+
+    pub fn model_list_endpoint(&self) -> Result<Url> {
+        match self {
+            Self::ChatCompletions {
+                connection:
+                    ChatConnection::Deepseek { base_url }
+                    | ChatConnection::Compatible { base_url }
+                    | ChatConnection::Openai { base_url },
+                ..
+            } => endpoint(base_url, "models"),
+            _ => Err("此服务未配置模型列表接口，请手动填写模型 ID。".into()),
+        }
+    }
+
+    fn validate_base(&self) -> Result<()> {
+        match self {
+            Self::ChatCompletions {
+                connection: ChatConnection::Compatible { base_url },
+                ..
+            } if base_url.is_empty() => Ok(()),
+            _ => self.endpoint().map(|_| ()),
+        }
     }
 
     pub fn model(&self) -> &str {
@@ -153,7 +181,9 @@ impl LanguageProfile {
             id: DEFAULT_LANGUAGE.into(),
             name: "DeepSeek".into(),
             config: LanguageConfig::ChatCompletions {
-                connection: ChatConnection::Deepseek,
+                connection: ChatConnection::Deepseek {
+                    base_url: DEEPSEEK_URL.into(),
+                },
                 model,
             },
         }
@@ -165,27 +195,21 @@ impl LanguageProfile {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_identity()?;
-        self.config.endpoint()?;
+        self.config.validate_base()?;
         let model = self.config.model();
-        if model.len() > 160
-            || model
-                .chars()
-                .any(|character| character.is_whitespace() || character.is_control())
-        {
+        if !model.is_empty() && !valid_model_id(model) {
             return Err("模型 ID 不得超过 160 字节或含空白字符。".into());
-        }
-        if matches!(
-            self.config,
-            LanguageConfig::ChatCompletions {
-                connection: ChatConnection::Deepseek,
-                ..
-            }
-        ) && !matches!(model, "deepseek-flash" | "deepseek-v4-pro")
-        {
-            return Err("请选择支持的 DeepSeek 模型。".into());
         }
         Ok(())
     }
+}
+
+pub fn valid_model_id(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 160
+        && !model
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -204,6 +228,12 @@ pub enum VoiceConfig {
 }
 
 impl VoiceConfig {
+    pub fn model(&self) -> &str {
+        match self {
+            Self::FishAudio { model, .. } | Self::Cosyvoice { model, .. } => model,
+        }
+    }
+
     pub fn endpoint(&self) -> Result<Url> {
         match self {
             Self::FishAudio { .. } => {
@@ -264,7 +294,7 @@ impl VoiceProfile {
         }
         match &self.config {
             VoiceConfig::FishAudio { model, .. }
-                if !matches!(model.as_str(), "s2.1-pro" | "s2.1-pro-free" | "s3-pro") =>
+                if !matches!(model.as_str(), "" | "s2.1-pro" | "s2.1-pro-free" | "s3-pro") =>
             {
                 Err("请选择支持的 Fish Audio 模型。".into())
             }
@@ -273,8 +303,10 @@ impl VoiceProfile {
                 workspace,
                 rate,
                 ..
-            } if !matches!(model.as_str(), "cosyvoice-v3-flash" | "cosyvoice-v3-plus")
-                || !workspace.is_empty() && !valid_workspace(workspace)
+            } if !matches!(
+                model.as_str(),
+                "" | "cosyvoice-v3-flash" | "cosyvoice-v3-plus"
+            ) || !workspace.is_empty() && !valid_workspace(workspace)
                 || !(50..=200).contains(rate) =>
             {
                 Err("请检查百炼业务空间 ID、模型和 0.5–2.0 倍语速。".into())
@@ -346,6 +378,7 @@ fn endpoint(base: &str, path: &str) -> Result<Url> {
     if ["/chat/completions", "/responses", "/messages"]
         .iter()
         .any(|suffix| base_path.ends_with(suffix))
+        || path == "models" && base_path.ends_with("/models")
     {
         return Err(
             "请填写 API 基础地址（例如 https://api.openai.com/v1），不要包含协议端点。".into(),

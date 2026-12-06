@@ -3,6 +3,7 @@ fn main() {
         "studio_snapshot",
         "save_settings",
         "audio_devices",
+        "list_language_models",
         "start_action",
         "stop_action",
         "prepare_stage",

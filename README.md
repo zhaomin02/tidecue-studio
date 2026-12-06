@@ -4,7 +4,7 @@
 
 一个重新实现的 Windows 本地主播工作台。潮汐提供角色、舞台、语音和操作界面；OBS 负责画面，抖音直播伴侣负责收音和真人开播/下播。没有第三方弹幕监听器、旧 WebUI 或 Python sidecar。
 
-**当前版本为 `0.1.2` 桌面重构预览，不含授权抖音真实弹幕接入，不是正式实播版。** 语言和语音可分别配置与验证。模拟输入、模型测试、本机舞台和用户确认平台开播均是分开的状态。
+**当前版本为 `0.1.3` Windows 桌面预览，不含授权抖音真实弹幕接入，不是正式实播版。** 语言和语音可分别配置与验证。模拟输入、模型测试、本机舞台和用户确认平台开播均是分开的状态。
 
 桌面重构统一在 `tidecue-studio` 的 `main` 维护，无需另一个 `tidecue-studio-next` 开发目录。重构前的版本仍可从 `v1.0.0-rc.3` 查阅，首个重构预览见 `next-v0.1.0`。从 `0.1.2` 起，安装后的应用名称为「TideCue Studio」，快捷方式名称为「潮汐直播台」，仍可覆盖升级旧预览版。
 
@@ -12,7 +12,7 @@
 
 1. 安装版本运行 `-setup.exe`；免安装版本先完整解压，运行其中的 `TideCueStudio.exe`。两种包都需要微软的 [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)。缺少时选择 Standalone Installer x64；安装包不会主动下载它。最终兼容目标为 Windows 10 22H2 x64 和 Windows 11 x64，逐项证据见[验收门禁](docs/release-gates.md)。
 2. 「体验试播」使用本机生成的声音与已选角色（默认原创月汐鳐）；不需要网络、密钥、VPN 或 OBS。试听前关闭直播伴侣收音，避免系统声音被误收。
-3. 在「模型与声音」新建或编辑语言和语音配置档，分别测试回复和播放。选中合适的配置档，点「设为启用」并保存。用模拟弹幕联调已保存的两档，不会变成真实弹幕。
+3. 在「模型与声音」分别选语言和语音服务商，填好连接信息，手动选择模型后点「保存设置」。可分别测试回复和播放，再用模拟弹幕联调已保存的两路配置，不会变成真实弹幕。
 4. 如需预览 OBS 画面，在工作台点「准备本机舞台」并复制地址。在 OBS 添加**浏览器来源**，按潮汐显示的尺寸设置，竖屏 1080 × 1920 或横屏 1920 × 1080。OBS 虚拟摄像头传画面；直播伴侣另选同一个 Windows 播放设备收音。避免重复收音，不需要虚拟声卡。已启动本机舞台不代表平台已开播。
 
 ## 本机 Live2D 角色
@@ -25,9 +25,9 @@
 
 ## 模型配置与测试
 
-- **语言**：支持 Anthropic Messages、OpenAI Chat Completions（含 DeepSeek 预设、官方及传统兼容格式）、OpenAI Responses。自定义基础地址保留 `/v1` 等服务商前缀，不填 `/messages`、`/chat/completions` 或 `/responses`。只支持单轮非流式文本；Responses 请求显式发送 `store: false`，不续接服务端会话。本机 Ollama 可选传统兼容格式，基础地址示例为 `http://127.0.0.1:11434/v1`。
-- **语音**：支持 Fish Audio S2.1 Pro、S2.1 Pro Free、S3 Pro，以及阿里云百炼北京业务空间的 CosyVoice V3 Flash、V3 Plus。填写所属业务空间的密钥并使用有权使用的音色 ID。试听在所选 Windows 设备实际播放，须先停本机 OBS 舞台并关闭直播伴侣收音。
-- 语言和语音各可保存多套配置。测试使用当前编辑值和自填文本，确认后才联网，可能计费；不自动保存或启用。协议、目标地址、认证方式或百炼业务空间改变后，不沿用原密钥。主播人设由全部语言档共用，播放设备由全部语音档共用。
+- **语言**：选择 DeepSeek、智谱或 OpenAI 兼容。DeepSeek 和支持 `/models` 的兼容服务可点「获取模型」，从返回的 ID 中手选语言模型；获取失败或模型没列出时可手填。智谱官方地址显示官方候选，不代表账号已开通；也可手填。Base URL 保留 `/v1` 等服务商前缀，不填 `/models`、`/messages`、`/chat/completions` 或 `/responses` 等接口路径。本机 Ollama 示例为 `http://127.0.0.1:11434/v1`。
+- **语音**：支持 Fish Audio S2.1 Pro、S2.1 Pro Free、S3 Pro，以及阿里云百炼北京业务空间的 CosyVoice V3 Flash、V3 Plus。填写该服务的密钥，再手选语音模型并填写有权使用的音色 ID。试听在所选 Windows 设备实际播放，须先停本机 OBS 舞台并关闭直播伴侣收音。
+- 「管理配置」可新增同服务商的独立配置，也保留 Anthropic Messages、OpenAI 官方 Chat Completions 和 Responses。语言仅支持单轮非流式文本；Responses 发送 `store: false`，不续接服务端会话。获取列表不保存设置或发送测试文本；测试使用当前编辑值，确认后才联网，可能计费。协议、目标地址、认证方式或百炼业务空间改变后，不沿用原密钥。主播人设由全部语言配置共用，播放设备由全部语音配置共用。
 
 ## 代理与 VPN
 
@@ -51,11 +51,11 @@ npm run tauri dev
 
 `npm run build` 也为开发中的 OBS 服务准备前端静态资源。发布候选用 `pwsh -File scripts/package-windows.ps1`；产物保存在 `release/TideCueStudio-v<版本>/`，不会覆盖 `release/` 根目录中的旧版本文件。Win10 上可从 Windows PowerShell 运行相同脚本。CI 只生成制品，不推送或发布版本。
 
-用户数据在 `%LOCALAPPDATA%\TideCueStudioNext`，安装版与免安装版共用，不读取大肥鱼配置。旧潮汐桌面预览的 DeepSeek 和 Fish Audio 设置会导入已启用档；首次保存新格式前，会保留原始 `pre-model-profiles.json`。设置经临时文件原子写入。升级前仍建议在「系统」备份 `backup.json`。如需降级到不支持配置档的桌面预览，先退出潮汐，保留新 `settings.json` 的副本，再将旧备份复制为 `settings.json`，用同一 Windows 用户启动旧程序。密钥与代理密码由当前用户的 DPAPI 加密；诊断不会导出凭据、代理地址、舞台令牌或消息原文。
+用户数据在 `%LOCALAPPDATA%\TideCueStudioNext`，安装版与免安装版共用，不读取大肥鱼配置。首次保存新版设置前，已有模型配置档的预览会保留原始 `pre-provider-models.json`；更早的单模型版会保留 `pre-model-profiles.json`。设置经临时文件原子写入。升级前仍建议在「系统」备份 `backup.json`。需要降级时，退出潮汐并保留新 `settings.json` 的副本，再将相应的旧备份复制为 `settings.json`，用同一 Windows 用户启动旧程序。密钥与代理密码由当前用户的 DPAPI 加密；诊断不会导出凭据、代理地址、舞台令牌或消息原文。
 
 ## 来源与发布门禁
 
-新实现依照 [GPL-3.0](LICENSE) 发布，沿用 TideCue Studio 已确认的暗紫渐变「月汐」Logo；月汐鳐、舞台和本地测试音为本项目自制。模型接入依据 [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)、[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)、[Fish Audio](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech) 和[百炼 CosyVoice HTTP](https://help.aliyun.com/zh/model-studio/cosyvoice-tts-http-api) 的官方文档。没有复制旧引擎、监听器或未授权音色，未捆绑 OBS、直播伴侣或 VPN。依赖许可清单随构建产物生成。
+新实现依照 [GPL-3.0](LICENSE) 发布，沿用 TideCue Studio 已确认的暗紫渐变「月汐」Logo；月汐鳐、舞台和本地测试音为本项目自制。模型接入依据 [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/)、[智谱 OpenAI SDK 兼容说明](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)、[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)、[Fish Audio](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech) 和[百炼 CosyVoice HTTP](https://help.aliyun.com/zh/model-studio/cosyvoice-tts-http-api) 的官方文档。模型列表依据 [DeepSeek Models](https://api-docs.deepseek.com/api/list-models) 和 [OpenAI Models](https://developers.openai.com/api/reference/resources/models/methods/list)。没有复制旧引擎、监听器或未授权音色，未捆绑 OBS、直播伴侣或 VPN。依赖许可清单随构建产物生成。
 
 真实弹幕只接受明确允许桌面接收和 AI 处理的授权来源。参阅[抖音互动工具接入指南](https://developer.open-douyin.com/docs/resource/zh-CN/live-interactive-tools/introduction/interactive-tools-guide)。没有获批契约，不实现猜测接口、抓包、系统代理修改、读 Cookie 或 OCR 替代。
 

@@ -4,7 +4,7 @@ export type ProxyRule = { mode: 'system' | 'direct' } | { mode: 'manual'; addres
 export type Network = { default: ProxyRule; language: ProxyRule | null; voice: ProxyRule | null };
 export type SceneSettings = { title: string; orientation: Orientation; atmosphere: Atmosphere; subtitles: boolean; port: number; avatar?: string };
 export type AvatarCatalog = { core_ready: boolean; characters: { id: string; name: string }[] };
-export type ChatConnection = { format: 'deepseek' } | { format: 'openai' | 'compatible'; base_url: string };
+export type ChatConnection = { format: 'deepseek' | 'zhipu' | 'openai' | 'compatible'; base_url: string };
 export type LanguageConfig =
   | { protocol: 'chat_completions'; connection: ChatConnection; model: string }
   | { protocol: 'responses'; base_url: string; model: string }
@@ -31,6 +31,7 @@ export type ModelDraft =
   | { kind: 'language'; profile: LanguageProfile; persona: string }
   | { kind: 'voice'; profile: VoiceProfile; output_device: string };
 export type TestDraft = { request_id: string; model: ModelDraft; network: Network; secrets: SecretUpdate[] };
+export type LanguageModelListDraft = { profile: LanguageProfile; network: Network; secrets: SecretUpdate[] };
 export type TestResult = { request_id: string; status: 'running' | 'passed' | 'failed' | 'stopped'; message: string; sample: string | null };
 export type LogEntry = { elapsed: number; level: 'info' | 'ok' | 'error'; message: string };
 export type Snapshot = {
@@ -42,12 +43,13 @@ export type Snapshot = {
 };
 
 export const initialScene: SceneSettings = { title: '夜航电台', orientation: 'portrait', atmosphere: 'moon', subtitles: true, port: 17568 };
+export const deepseekBase = 'https://api.deepseek.com';
 const initialLanguage = '00000000-0000-4000-8000-000000000001';
 const initialVoice = '00000000-0000-4000-8000-000000000002';
 export const initialSettings: Settings = {
   scene: initialScene, network: { default: { mode: 'system' }, language: null, voice: null },
-  active_language: initialLanguage, language_profiles: [{ id: initialLanguage, name: 'DeepSeek', config: { protocol: 'chat_completions', connection: { format: 'deepseek' }, model: 'deepseek-flash' } }],
+  active_language: initialLanguage, language_profiles: [{ id: initialLanguage, name: 'DeepSeek', config: { protocol: 'chat_completions', connection: { format: 'deepseek', base_url: deepseekBase }, model: '' } }],
   persona: '你是夜航电台的主播。用自然、简短的中文回复，最多两句话。',
-  active_voice: initialVoice, voice_profiles: [{ id: initialVoice, name: 'Fish Audio', config: { provider: 'fish_audio', model: 's2.1-pro', voice_id: '' } }],
+  active_voice: initialVoice, voice_profiles: [{ id: initialVoice, name: 'Fish Audio', config: { provider: 'fish_audio', model: '', voice_id: '' } }],
   output_device: '',
 };
